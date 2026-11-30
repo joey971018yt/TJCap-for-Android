@@ -21,6 +21,7 @@ struct AdbSessionConfig {
     uint32_t video_bit_rate = 20000000U;
     bool lock_initial_orientation = true;  // true => capture_orientation=@ (locked canvas, zero OBS flicker)
     bool enable_audio = true;
+    bool duplicate_audio_on_phone = false;  // false => PC/OBS only (phone auto-muted via output); true => Android 13+ phone + PC dual audio
 };
 
 struct ConnectedAndroidInfo {

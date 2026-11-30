@@ -2,12 +2,12 @@
   <img src="assets/app_icon.png" width="112" alt="TJCap for Android App Icon" />
 </p>
 
-<h1 align="center">TJCap for Android v1.0.2</h1>
+<h1 align="center">TJCap for Android v1.0.3</h1>
 
 <p align="center">
   <b>Windows 10 / 11 專用 — Android 手機／平板 USB-C 雙模免 Root 2K+ 60/120fps 虛擬擷取卡 App</b><br/>
   免實體擷取卡 · 免 Root · 預設免裝手機 App 直連（USB 偵錯）＋ 內附免開 USB 偵錯備援（TJCap Companion APK + USB AOA）<br/>
-  USB 速率智慧辨識 · 四欄式即時健康度儀表板 · 獨立全螢幕預覽 (`F11`) · 原畫質無損截圖 (`F12`) · 智慧故障診斷與自動更新 ，支援繁體中文&英文
+  深色簡約科技控制台 · 手機自動靜音／雙端同步出聲切換 · 四欄式即時健康度儀表板 · 獨立全螢幕預覽 (`F11`) · 原畫質無損截圖 (`F12`)
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
 - [四、詳細使用教學 B：免開 USB 偵錯備援模式（Companion APK + USB AOA）](#四詳細使用教學-b免開-usb-偵錯備援模式companion-apk--usb-aoa)
 - [五、OBS Studio / Discord / Zoom 直播與錄影設定教學](#五obs-studio--discord--zoom-直播與錄影設定教學)
 - [六、直接當電腦外接大螢幕、即時監控與原畫質截圖](#六直接當電腦外接大螢幕即時監控與原畫質截圖免開-obs)
-- [七、電腦耳機零延遲監聽與音訊路由教學](#七電腦耳機零延遲監聽與音訊路由教學)
+- [七、手機自動靜音、電腦耳機零延遲監聽與音訊路由教學](#七手機自動靜音電腦耳機零延遲監聽與音訊路由教學)
 - [八、USB 接口速率自動辨識與線材挑選建議](#八usb-接口速率自動辨識與最大解析度分級)
 - [九、常見問題排解 (FAQ) 與故障代碼說明](#九常見問題排解-faq-與故障代碼說明)
 - [十、從原始碼編譯與開源授權](#十從原始碼編譯-building-from-source)
@@ -36,11 +36,11 @@
 
 請直接前往本專案右側的 **[Releases（發布頁面）](../../releases/latest)** 下載最新版本：
 
-1. **📦 正式安裝版 App（最推薦）：`TJCap-for-Android-Setup-v1.0.2.exe`**
+1. **📦 正式安裝版 App（最推薦）：`TJCap-for-Android-Setup-v1.0.3.exe`**
    - 雙擊執行安裝精靈，自動在**桌面**與**開始選單**建立帶有翠綠專屬圖示的 **「TJCap for Android」** App。
    - 自動完成 DirectShow 雙路虛擬擷取卡（`TJCap for Android (Video)` / `(Audio)`）與內建 WinUSB ADB 服務註冊（零核心過濾層風險，並自動清除舊版可能殘留的 USB 過濾層；獨立 CLSID 可與 iOS 版虛擬擷取卡同時並存！）。
    - 內建 **GitHub Releases 自動更新**：日後有新版時，點 App 內 **`⬆️ 升級`** 即可自動驗算 `SHA-256` 並一鍵升級。
-2. **📁 免安裝綠色便攜版 App：`TJCap-for-Android-Portable-v1.0.2.zip`**
+2. **📁 免安裝綠色便攜版 App：`TJCap-for-Android-Portable-v1.0.3.zip`**
    - **重要**：請先右鍵「全部解壓縮」至獨立資料夾（切勿直接在 ZIP 壓縮檔內點開），再雙擊資料夾內的 **`TJCap for Android.exe`** 即可使用（首次啟動會自動請求管理員權限註冊虛擬擷取卡，同樣支援便攜版一鍵自動更新）。
 3. **📲 手機端備援安裝包：`TJCap-Companion-v1.0.0.apk`** *(已同步內附於電腦端程式的 `companion\` 資料夾中)*
    - **一般使用者免安裝！** 只有在您要使用「🛡️ 免開 USB 偵錯備援模式 (AOA)」時才需要傳至手機安裝。
@@ -152,16 +152,25 @@
 
 ---
 
-## 七、電腦耳機零延遲監聽與音訊路由教學
+## 七、手機自動靜音、電腦耳機零延遲監聽與音訊路由教學
 
-在控制台「**電腦端音訊監聽／轉發**」下拉選單中，您可以自由決定聲音去向：
+控制台提供**雙層音訊控制**，徹底解決 Android 13+（如三星 S24 Ultra 等旗艦機）手機與電腦出聲切換需求：
 
-1. **🎧 同步播放／轉發至：`您的電腦耳機／喇叭`**
-   - 推薦給戴電腦耳機打手遊直播的玩家！透過 Windows **WASAPI 低延遲獨佔／共享引擎**直接將手機遊戲音效送到您的電腦耳機（延遲低至 ~10ms），同時 OBS 內的 `TJCap for Android (Audio)` 仍可獨立收音不重複！
+### 1.「手機與電腦發聲模式」選單
+1. **🔇 僅電腦／OBS 發聲（預設：手機自動靜音）**
+   - 在預設免裝 App 直連（ADB）模式下，啟動投影時會**自動將手機內建喇叭靜音**，將 `48kHz` 數位立體聲 100% 傳送至電腦與 OBS，戴電腦耳機直播或開語音通話完全不串音！
+2. **🔊 手機與電腦同步發聲（Android 13+ 雙端出聲）**
+   - 想讓手機喇叭與電腦同時播放聲音時選用（透過 Android 13+ `audio_dup` 雙路鏡像）。
+3. **🚫 純畫面投影（不擷取手機聲音）**
+   - 停用手機音訊擷取，僅傳輸畫面並保留手機本機播放。
+
+### 2.「電腦端音訊監聽裝置」選單
+1. **🎧 電腦監聽：跟隨 Windows 預設播放裝置（未裝虛擬音源線時預設）**
+   - 透過 Windows **WASAPI 低延遲引擎**直接將手機音效送往您的電腦耳機／喇叭（插拔耳機自動切換），同時 OBS 內的 `TJCap for Android (Audio)` 仍可獨立收音！
 2. **僅輸出至 OBS「TJCap for Android (Audio)」**
-   - 不在電腦喇叭出聲，只送進 OBS 混音器，避免直播產生回音。
-3. **自動偵測 VB-Audio Virtual Cable（預設）**
-   - 若電腦有裝虛擬音源線會自動轉發至 `CABLE Input`，沒裝時則自動維持純 OBS 輸出。
+   - 不在電腦喇叭直接播放，只送進 OBS 混音器，避免電腦端雙重監聽回音。
+3. **自動偵測 VB-Audio Virtual Cable**
+   - 若電腦裝有虛擬音源線會自動轉發至 `CABLE Input`（供 Discord / Zoom 收音）。
 
 ---
 

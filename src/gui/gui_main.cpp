@@ -53,6 +53,7 @@ constexpr int kIdChkInlinePreview = 1014;
 constexpr int kIdBtnDiagnostics = 1015;
 constexpr int kIdComboConnMode = 1016;
 constexpr int kIdBtnOpenApk = 1017;
+constexpr int kIdComboPhoneAudio = 1018;
 constexpr int kIdEditLog = 1020;
 
 constexpr UINT kWmAppendLog = WM_APP + 1;
@@ -395,6 +396,578 @@ void OpenSafeGitHubWebUrl(HWND hwnd, const std::string& candidate_utf8) {
     ShellExecuteW(hwnd, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+namespace TechTheme {
+
+constexpr COLORREF kBgCanvas = RGB(10, 14, 18);        // #0A0E12 Deep obsidian canvas
+constexpr COLORREF kBgHeader = RGB(13, 20, 26);        // #0D141A Status header surface
+constexpr COLORREF kBgCard = RGB(16, 23, 30);          // #10171E Elevated tech card
+constexpr COLORREF kBgCardAlt = RGB(13, 19, 25);       // #0D1319 Telemetry / inset card
+constexpr COLORREF kBgConsole = RGB(8, 12, 16);        // #080C10 Terminal / log console
+constexpr COLORREF kBgInput = RGB(20, 29, 38);         // #141D26 Input / secondary button idle
+constexpr COLORREF kBgInputHover = RGB(28, 41, 53);    // #1C2935 Input / secondary button hover
+constexpr COLORREF kBgInputPress = RGB(14, 21, 28);    // #0E151C Pressed surface
+constexpr COLORREF kBgDropdown = RGB(14, 21, 28);      // #0E151C Dropdown menu surface
+constexpr COLORREF kBgDropdownSel = RGB(15, 64, 49);   // #0F4031 Selected dropdown item
+
+constexpr COLORREF kBorderSubtle = RGB(34, 49, 62);    // #22313E Crisp 1px tech border
+constexpr COLORREF kBorderStrong = RGB(50, 72, 90);    // #32485A Emphasized border
+constexpr COLORREF kBorderAccent = RGB(22, 148, 106);  // #16946A Active emerald border
+
+constexpr COLORREF kAccentPrimary = RGB(16, 185, 129); // #10B981 Cyber emerald primary
+constexpr COLORREF kAccentHover = RGB(26, 206, 147);   // #1ACE93 Cyber emerald hover
+constexpr COLORREF kAccentPress = RGB(12, 148, 103);   // #0C9467 Cyber emerald pressed
+constexpr COLORREF kAccentBright = RGB(52, 211, 153);  // #34D399 Glowing emerald text/accent
+
+constexpr COLORREF kDangerFill = RGB(220, 38, 38);     // #DC2626 Stop action fill
+constexpr COLORREF kDangerHover = RGB(239, 68, 68);    // #EF4444 Stop action hover
+constexpr COLORREF kDangerPress = RGB(185, 28, 28);    // #B91C1C Stop action pressed
+
+constexpr COLORREF kWarnAmber = RGB(251, 191, 36);     // #FBBF24 Warning / alert amber
+constexpr COLORREF kFaultRose = RGB(248, 113, 113);    // #F87171 Fault / error rose
+
+constexpr COLORREF kTextPrimary = RGB(241, 245, 249);  // #F1F5F9 Primary high-contrast text
+constexpr COLORREF kTextSecondary = RGB(164, 181, 200);// #A4B5C8 Secondary slate text
+constexpr COLORREF kTextMuted = RGB(104, 121, 142);    // #68798E Muted caption
+constexpr COLORREF kTextDisabled = RGB(82, 96, 114);   // #526072 Disabled text
+
+inline HBRUSH BrushCanvas() {
+    static HBRUSH br = CreateSolidBrush(kBgCanvas);
+    return br;
+}
+inline HBRUSH BrushCard() {
+    static HBRUSH br = CreateSolidBrush(kBgCard);
+    return br;
+}
+inline HBRUSH BrushConsole() {
+    static HBRUSH br = CreateSolidBrush(kBgConsole);
+    return br;
+}
+inline HBRUSH BrushDropdown() {
+    static HBRUSH br = CreateSolidBrush(kBgDropdown);
+    return br;
+}
+
+inline void ApplyDarkWindowFrame(HWND hwnd) {
+    if (!hwnd) return;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static DwmSetWindowAttributeFn fn = []() -> DwmSetWindowAttributeFn {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        return dwm ? reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))
+                   : nullptr;
+    }();
+    if (!fn) return;
+    BOOL dark = TRUE;
+    if (FAILED(fn(hwnd, 20, &dark, sizeof(dark)))) {
+        fn(hwnd, 19, &dark, sizeof(dark));
+    }
+    COLORREF caption_col = RGB(12, 17, 22);
+    COLORREF border_col = kBorderSubtle;
+    fn(hwnd, 35, &caption_col, sizeof(caption_col));
+    fn(hwnd, 34, &border_col, sizeof(border_col));
+}
+
+inline void ApplyDarkControlTheme(HWND hwnd, const wchar_t* sub_app, const wchar_t* sub_id_list = nullptr) {
+    if (!hwnd) return;
+    using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
+    static SetWindowThemeFn fn = []() -> SetWindowThemeFn {
+        HMODULE uxt = LoadLibraryW(L"uxtheme.dll");
+        return uxt ? reinterpret_cast<SetWindowThemeFn>(GetProcAddress(uxt, "SetWindowTheme")) : nullptr;
+    }();
+    if (fn) {
+        fn(hwnd, sub_app, sub_id_list);
+    }
+}
+
+inline void DrawRoundedBoxGdi(HDC hdc, const RECT& rc, int radius, COLORREF fill_col, COLORREF border_col) {
+    HBRUSH br = CreateSolidBrush(fill_col);
+    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HGDIOBJ old_br = SelectObject(hdc, br);
+    HGDIOBJ old_pen = SelectObject(hdc, pen);
+    if (radius > 1) {
+        RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radius * 2, radius * 2);
+    } else {
+        Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    }
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_br);
+    DeleteObject(pen);
+    DeleteObject(br);
+}
+
+inline void DrawFrame1PxGdi(HDC hdc, const RECT& rc, COLORREF border_col) {
+    HBRUSH br = CreateSolidBrush(border_col);
+    FrameRect(hdc, &rc, br);
+    DeleteObject(br);
+}
+
+enum class TechBtnKind {
+    PrimaryEmerald,
+    DangerStop,
+    AccentOutline,
+    WarningAlert,
+    Secondary,
+};
+
+struct TechBtnState {
+    TechBtnKind kind = TechBtnKind::Secondary;
+    COLORREF parent_bg = kBgCard;
+    bool hover = false;
+};
+
+constexpr UINT_PTR kTechBtnSubclassId = 0x544A01;
+constexpr UINT_PTR kTechToggleSubclassId = 0x544A02;
+constexpr UINT_PTR kTechComboSubclassId = 0x544A03;
+
+LRESULT CALLBACK TechButtonSubclassProc(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
+    auto* st = reinterpret_cast<TechBtnState*>(dwRefData);
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case BM_SETSTYLE:
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_SETTEXT:
+        case WM_ENABLE: {
+            SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+            LRESULT res = DefSubclassProc(hwnd, msg, wParam, lParam);
+            SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return res;
+        }
+        case WM_SETCURSOR:
+            if (IsWindowEnabled(hwnd)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (st && !st->hover) {
+                st->hover = true;
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&tme);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case WM_MOUSELEAVE:
+            if (st && st->hover) {
+                st->hover = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, &TechButtonSubclassProc, uIdSubclass);
+            delete st;
+            return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+inline void AttachTechButton(HWND hwnd, TechBtnKind kind, COLORREF parent_bg = kBgCard) {
+    if (!hwnd) return;
+    auto* st = new TechBtnState{kind, parent_bg, false};
+    if (!SetWindowSubclass(hwnd, &TechButtonSubclassProc, kTechBtnSubclassId, reinterpret_cast<DWORD_PTR>(st))) {
+        delete st;
+    }
+}
+
+inline void SetTechButtonKind(HWND hwnd, TechBtnKind kind) {
+    if (!hwnd) return;
+    DWORD_PTR ref = 0;
+    if (GetWindowSubclass(hwnd, &TechButtonSubclassProc, kTechBtnSubclassId, &ref) && ref != 0) {
+        auto* st = reinterpret_cast<TechBtnState*>(ref);
+        if (st->kind != kind) {
+            st->kind = kind;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+    }
+}
+
+inline void DrawTechButtonItem(const DRAWITEMSTRUCT* dis, UINT dpi) {
+    if (!dis || dis->CtlType != ODT_BUTTON) return;
+    int w = dis->rcItem.right - dis->rcItem.left;
+    int h = dis->rcItem.bottom - dis->rcItem.top;
+    if (w <= 2 || h <= 2) return;
+
+    TechBtnKind kind = TechBtnKind::Secondary;
+    COLORREF parent_bg = kBgCard;
+    bool hover = false;
+    DWORD_PTR ref = 0;
+    if (GetWindowSubclass(dis->hwndItem, &TechButtonSubclassProc, kTechBtnSubclassId, &ref) && ref != 0) {
+        auto* st = reinterpret_cast<TechBtnState*>(ref);
+        kind = st->kind;
+        parent_bg = st->parent_bg;
+        hover = st->hover;
+    }
+
+    const bool disabled = (dis->itemState & ODS_DISABLED) != 0 || !IsWindowEnabled(dis->hwndItem);
+    const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    const bool focused = (dis->itemState & ODS_FOCUS) != 0;
+
+    COLORREF fill_col = kBgInput;
+    COLORREF border_col = kBorderSubtle;
+    COLORREF text_col = kTextPrimary;
+
+    if (disabled) {
+        fill_col = RGB(15, 22, 28);
+        border_col = RGB(26, 37, 47);
+        text_col = kTextDisabled;
+    } else {
+        switch (kind) {
+            case TechBtnKind::PrimaryEmerald:
+                fill_col = pressed ? kAccentPress : (hover ? kAccentHover : kAccentPrimary);
+                border_col = hover ? RGB(74, 232, 174) : RGB(24, 204, 144);
+                text_col = RGB(4, 22, 15);
+                break;
+            case TechBtnKind::DangerStop:
+                fill_col = pressed ? kDangerPress : (hover ? kDangerHover : kDangerFill);
+                border_col = hover ? RGB(252, 129, 129) : RGB(239, 68, 68);
+                text_col = RGB(255, 255, 255);
+                break;
+            case TechBtnKind::AccentOutline:
+                fill_col = pressed ? kBgInputPress : (hover ? RGB(17, 46, 38) : RGB(15, 33, 29));
+                border_col = hover ? kAccentBright : kBorderAccent;
+                text_col = hover ? RGB(236, 253, 245) : kAccentBright;
+                break;
+            case TechBtnKind::WarningAlert:
+                fill_col = pressed ? RGB(44, 28, 12) : (hover ? RGB(62, 40, 14) : RGB(46, 30, 12));
+                border_col = hover ? RGB(253, 211, 77) : kWarnAmber;
+                text_col = RGB(254, 243, 199);
+                break;
+            case TechBtnKind::Secondary:
+            default:
+                fill_col = pressed ? kBgInputPress : (hover ? kBgInputHover : kBgInput);
+                border_col = hover ? kBorderAccent : (focused ? kBorderStrong : kBorderSubtle);
+                text_col = hover ? RGB(255, 255, 255) : kTextPrimary;
+                break;
+        }
+    }
+
+    HDC mem_dc = CreateCompatibleDC(dis->hDC);
+    HBITMAP mem_bmp = CreateCompatibleBitmap(dis->hDC, w, h);
+    HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
+
+    RECT local_rc{0, 0, w, h};
+    HBRUSH bg_br = CreateSolidBrush(parent_bg);
+    FillRect(mem_dc, &local_rc, bg_br);
+    DeleteObject(bg_br);
+
+    int radius = MulDiv(6, static_cast<int>(dpi), 96);
+    DrawRoundedBoxGdi(mem_dc, local_rc, radius, fill_col, border_col);
+
+    int len = GetWindowTextLengthW(dis->hwndItem);
+    if (len > 0) {
+        std::wstring txt(static_cast<size_t>(len) + 1, L'\0');
+        GetWindowTextW(dis->hwndItem, txt.data(), len + 1);
+        txt.resize(static_cast<size_t>(std::wcslen(txt.c_str())));
+
+        HFONT hfont = reinterpret_cast<HFONT>(SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0));
+        HGDIOBJ old_f = hfont ? SelectObject(mem_dc, hfont) : nullptr;
+        SetBkMode(mem_dc, TRANSPARENT);
+        SetTextColor(mem_dc, text_col);
+        RECT txt_rc{MulDiv(8, static_cast<int>(dpi), 96), pressed ? 1 : 0,
+                    w - MulDiv(8, static_cast<int>(dpi), 96), h};
+        DrawTextW(mem_dc, txt.c_str(), -1, &txt_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (old_f) SelectObject(mem_dc, old_f);
+    }
+
+    BitBlt(dis->hDC, dis->rcItem.left, dis->rcItem.top, w, h, mem_dc, 0, 0, SRCCOPY);
+    SelectObject(mem_dc, old_bmp);
+    DeleteObject(mem_bmp);
+    DeleteDC(mem_dc);
+}
+
+struct TechToggleState {
+    COLORREF parent_bg = kBgCard;
+    bool hover = false;
+};
+
+LRESULT CALLBACK TechToggleSubclassProc(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
+    auto* st = reinterpret_cast<TechToggleState*>(dwRefData);
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SETCURSOR:
+            if (IsWindowEnabled(hwnd)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (st && !st->hover) {
+                st->hover = true;
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&tme);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case WM_MOUSELEAVE:
+            if (st && st->hover) {
+                st->hover = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case BM_SETCHECK:
+        case WM_SETTEXT:
+        case WM_ENABLE:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+        case WM_KEYDOWN:
+        case WM_KEYUP: {
+            SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+            LRESULT res = DefSubclassProc(hwnd, msg, wParam, lParam);
+            SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return res;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            int w = rc.right - rc.left;
+            int h = rc.bottom - rc.top;
+            if (w > 4 && h > 4) {
+                HDC mem_dc = CreateCompatibleDC(hdc);
+                HBITMAP mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+                HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
+
+                HBRUSH bg_br = CreateSolidBrush(st ? st->parent_bg : kBgCard);
+                FillRect(mem_dc, &rc, bg_br);
+                DeleteObject(bg_br);
+
+                HDC sdc = GetDC(hwnd);
+                int dpi = sdc ? GetDeviceCaps(sdc, LOGPIXELSX) : 96;
+                if (sdc) ReleaseDC(hwnd, sdc);
+                if (dpi <= 0) dpi = 96;
+
+                const bool enabled = IsWindowEnabled(hwnd) != FALSE;
+                const bool checked = (SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                const bool hover = st && st->hover;
+
+                int sw_w = MulDiv(34, dpi, 96);
+                int sw_h = std::min(h - 2, MulDiv(18, dpi, 96));
+                int sw_y = (h - sw_h) / 2;
+                RECT track_rc{0, sw_y, sw_w, sw_y + sw_h};
+
+                COLORREF track_fill = checked
+                                          ? (enabled ? (hover ? kAccentHover : kAccentPrimary) : RGB(18, 76, 56))
+                                          : (enabled ? (hover ? kBgInputHover : kBgInput) : RGB(15, 22, 28));
+                COLORREF track_bd = checked
+                                        ? (enabled ? kAccentBright : RGB(24, 96, 72))
+                                        : (hover ? kBorderStrong : kBorderSubtle);
+                DrawRoundedBoxGdi(mem_dc, track_rc, sw_h / 2, track_fill, track_bd);
+
+                int pad = std::max(2, MulDiv(2, dpi, 96));
+                int knob_d = sw_h - pad * 2;
+                int knob_x = checked ? (sw_w - pad - knob_d) : pad;
+                RECT knob_rc{knob_x, sw_y + pad, knob_x + knob_d, sw_y + pad + knob_d};
+                COLORREF knob_col = enabled ? (checked ? RGB(255, 255, 255) : RGB(164, 181, 200)) : kTextDisabled;
+                DrawRoundedBoxGdi(mem_dc, knob_rc, knob_d / 2, knob_col, knob_col);
+
+                int len = GetWindowTextLengthW(hwnd);
+                if (len > 0) {
+                    std::wstring txt(static_cast<size_t>(len) + 1, L'\0');
+                    GetWindowTextW(hwnd, txt.data(), len + 1);
+                    txt.resize(static_cast<size_t>(std::wcslen(txt.c_str())));
+
+                    HFONT hfont = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+                    HGDIOBJ old_f = hfont ? SelectObject(mem_dc, hfont) : nullptr;
+                    SetBkMode(mem_dc, TRANSPARENT);
+                    SetTextColor(mem_dc, enabled ? (checked ? kTextPrimary : kTextSecondary) : kTextDisabled);
+                    RECT txt_rc{sw_w + MulDiv(8, dpi, 96), 0, w, h};
+                    DrawTextW(mem_dc, txt.c_str(), -1, &txt_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    if (old_f) SelectObject(mem_dc, old_f);
+                }
+
+                BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+                SelectObject(mem_dc, old_bmp);
+                DeleteObject(mem_bmp);
+                DeleteDC(mem_dc);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, &TechToggleSubclassProc, uIdSubclass);
+            delete st;
+            return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+inline void AttachTechToggle(HWND hwnd, COLORREF parent_bg = kBgCard) {
+    if (!hwnd) return;
+    auto* st = new TechToggleState{parent_bg, false};
+    if (!SetWindowSubclass(hwnd, &TechToggleSubclassProc, kTechToggleSubclassId, reinterpret_cast<DWORD_PTR>(st))) {
+        delete st;
+    }
+}
+
+struct TechComboState {
+    COLORREF parent_bg = kBgCard;
+    bool hover = false;
+};
+
+LRESULT CALLBACK TechComboSubclassProc(
+    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
+    auto* st = reinterpret_cast<TechComboState*>(dwRefData);
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SETCURSOR:
+            if (IsWindowEnabled(hwnd)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (st && !st->hover) {
+                st->hover = true;
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&tme);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case WM_MOUSELEAVE:
+            if (st && st->hover) {
+                st->hover = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case CB_SETCURSEL:
+        case WM_ENABLE: {
+            LRESULT res = DefSubclassProc(hwnd, msg, wParam, lParam);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return res;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            int w = rc.right - rc.left;
+            int h = rc.bottom - rc.top;
+            if (w > 4 && h > 4) {
+                HDC mem_dc = CreateCompatibleDC(hdc);
+                HBITMAP mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+                HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
+
+                HBRUSH bg_br = CreateSolidBrush(st ? st->parent_bg : kBgCard);
+                FillRect(mem_dc, &rc, bg_br);
+                DeleteObject(bg_br);
+
+                HDC sdc = GetDC(hwnd);
+                int dpi = sdc ? GetDeviceCaps(sdc, LOGPIXELSX) : 96;
+                if (sdc) ReleaseDC(hwnd, sdc);
+                if (dpi <= 0) dpi = 96;
+
+                const bool enabled = IsWindowEnabled(hwnd) != FALSE;
+                const bool dropped = (SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0);
+                const bool hover = st && st->hover;
+
+                COLORREF fill_col = !enabled ? RGB(14, 20, 26) : ((hover || dropped) ? kBgInputHover : kBgInput);
+                COLORREF bd_col = !enabled ? RGB(26, 37, 47) : ((hover || dropped) ? kBorderAccent : kBorderSubtle);
+                DrawRoundedBoxGdi(mem_dc, rc, MulDiv(5, dpi, 96), fill_col, bd_col);
+
+                LRESULT sel = SendMessageW(hwnd, CB_GETCURSEL, 0, 0);
+                if (sel != CB_ERR) {
+                    LRESULT tlen = SendMessageW(hwnd, CB_GETLBTEXTLEN, static_cast<WPARAM>(sel), 0);
+                    if (tlen > 0 && tlen < 4096) {
+                        std::wstring item_txt(static_cast<size_t>(tlen) + 1, L'\0');
+                        SendMessageW(
+                            hwnd, CB_GETLBTEXT, static_cast<WPARAM>(sel), reinterpret_cast<LPARAM>(item_txt.data()));
+                        item_txt.resize(static_cast<size_t>(std::wcslen(item_txt.c_str())));
+
+                        HFONT hfont = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+                        HGDIOBJ old_f = hfont ? SelectObject(mem_dc, hfont) : nullptr;
+                        SetBkMode(mem_dc, TRANSPARENT);
+                        SetTextColor(mem_dc, enabled ? kTextPrimary : kTextDisabled);
+                        RECT txt_rc{MulDiv(10, dpi, 96), 0, w - MulDiv(28, dpi, 96), h};
+                        DrawTextW(
+                            mem_dc, item_txt.c_str(), -1, &txt_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        if (old_f) SelectObject(mem_dc, old_f);
+                    }
+                }
+
+                // Crisp geometric chevron on right
+                int chev_sz = std::max(3, MulDiv(4, dpi, 96));
+                int cx = w - MulDiv(14, dpi, 96);
+                int cy = h / 2 - chev_sz / 2;
+                COLORREF chev_col = !enabled ? kTextDisabled : ((hover || dropped) ? kAccentBright : kTextSecondary);
+                HPEN cpen = CreatePen(PS_SOLID, std::max(1, MulDiv(2, dpi, 96)), chev_col);
+                HGDIOBJ old_pen = SelectObject(mem_dc, cpen);
+                MoveToEx(mem_dc, cx - chev_sz, cy, nullptr);
+                LineTo(mem_dc, cx, cy + chev_sz);
+                LineTo(mem_dc, cx + chev_sz + 1, cy - 1);
+                SelectObject(mem_dc, old_pen);
+                DeleteObject(cpen);
+
+                BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+                SelectObject(mem_dc, old_bmp);
+                DeleteObject(mem_bmp);
+                DeleteDC(mem_dc);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, &TechComboSubclassProc, uIdSubclass);
+            delete st;
+            return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+inline void AttachTechCombo(HWND hwnd, COLORREF parent_bg = kBgCard) {
+    if (!hwnd) return;
+    ApplyDarkControlTheme(hwnd, L"DarkMode_CFD");
+    auto* st = new TechComboState{parent_bg, false};
+    if (!SetWindowSubclass(hwnd, &TechComboSubclassProc, kTechComboSubclassId, reinterpret_cast<DWORD_PTR>(st))) {
+        delete st;
+    }
+}
+
+inline void DrawTechComboItem(const DRAWITEMSTRUCT* dis, HFONT font_normal, UINT dpi) {
+    if (!dis || dis->CtlType != ODT_COMBOBOX) return;
+    const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+    const bool in_edit_box = (dis->itemState & ODS_COMBOBOXEDIT) != 0;
+
+    COLORREF bg_col = in_edit_box ? kBgInput : (selected ? kBgDropdownSel : kBgDropdown);
+    HBRUSH bg_br = CreateSolidBrush(bg_col);
+    FillRect(dis->hDC, &dis->rcItem, bg_br);
+    DeleteObject(bg_br);
+
+    if (!in_edit_box && selected) {
+        RECT bar_rc = dis->rcItem;
+        bar_rc.right = bar_rc.left + std::max(2, MulDiv(3, static_cast<int>(dpi), 96));
+        HBRUSH acc_br = CreateSolidBrush(kAccentBright);
+        FillRect(dis->hDC, &bar_rc, acc_br);
+        DeleteObject(acc_br);
+    }
+
+    if (dis->itemID == static_cast<UINT>(-1)) return;
+    LRESULT tlen = SendMessageW(dis->hwndItem, CB_GETLBTEXTLEN, dis->itemID, 0);
+    if (tlen <= 0 || tlen >= 4096) return;
+
+    std::wstring txt(static_cast<size_t>(tlen) + 1, L'\0');
+    SendMessageW(dis->hwndItem, CB_GETLBTEXT, dis->itemID, reinterpret_cast<LPARAM>(txt.data()));
+    txt.resize(static_cast<size_t>(std::wcslen(txt.c_str())));
+
+    HGDIOBJ old_f = font_normal ? SelectObject(dis->hDC, font_normal) : nullptr;
+    SetBkMode(dis->hDC, TRANSPARENT);
+    SetTextColor(dis->hDC, selected ? RGB(236, 253, 245) : kTextPrimary);
+    RECT txt_rc = dis->rcItem;
+    txt_rc.left += MulDiv(10, static_cast<int>(dpi), 96);
+    txt_rc.right -= MulDiv(6, static_cast<int>(dpi), 96);
+    DrawTextW(dis->hDC, txt.c_str(), -1, &txt_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (old_f) SelectObject(dis->hDC, old_f);
+}
+
+}  // namespace TechTheme
+
 class UpdateModalWindow {
 public:
     UpdateModalWindow(
@@ -452,14 +1025,14 @@ public:
             wc.lpfnWndProc = &UpdateModalWindow::StaticDlgProc;
             wc.hInstance = hinst_;
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+            wc.hbrBackground = TechTheme::BrushCanvas();
             wc.lpszClassName = kClsName;
             RegisterClassExW(&wc);
             class_registered = true;
         }
 
-        int dlg_w = MulDiv(590, static_cast<int>(dpi_), 96);
-        int dlg_h = MulDiv(450, static_cast<int>(dpi_), 96);
+        int dlg_w = MulDiv(600, static_cast<int>(dpi_), 96);
+        int dlg_h = MulDiv(456, static_cast<int>(dpi_), 96);
 
         RECT prc{};
         GetWindowRect(parent_, &prc);
@@ -488,6 +1061,7 @@ public:
             return false;
         }
 
+        TechTheme::ApplyDarkWindowFrame(dlg_hwnd_);
         if (icon_small_) {
             SendMessageW(dlg_hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
         }
@@ -535,15 +1109,15 @@ private:
         GetClientRect(dlg_hwnd_, &rc);
         int cw = rc.right - rc.left;
         int ch = rc.bottom - rc.top;
-        int pad = S(16);
+        int pad = S(18);
         int inner_w = cw - pad * 2;
 
         std::wstring hdr = L"🎉 發現新版本：" + Utf8ToWide(info_.latest.title);
-        HWND lbl_hdr = CreateWindowExW(
+        lbl_hdr_ = CreateWindowExW(
             0, L"STATIC", hdr.c_str(),
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS,
             pad, S(14), inner_w, S(26), dlg_hwnd_, nullptr, hinst_, nullptr);
-        SendMessageW(lbl_hdr, WM_SETFONT, reinterpret_cast<WPARAM>(font_title_), TRUE);
+        SendMessageW(lbl_hdr_, WM_SETFONT, reinterpret_cast<WPARAM>(font_title_), TRUE);
 
         std::wstring pkg_desc;
         if (!target_asset_.browser_download_url.empty()) {
@@ -558,41 +1132,48 @@ private:
         HWND lbl_sub = CreateWindowExW(
             0, L"STATIC", sub.c_str(),
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS,
-            pad, S(44), inner_w, S(22), dlg_hwnd_, nullptr, hinst_, nullptr);
+            pad, S(43), inner_w, S(22), dlg_hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_sub, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
-        HWND lbl_notes = CreateWindowExW(
+        lbl_notes_ = CreateWindowExW(
             0, L"STATIC", L"版本更新日誌 (GitHub Release Notes)：",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
-            pad, S(72), inner_w, S(20), dlg_hwnd_, nullptr, hinst_, nullptr);
-        SendMessageW(lbl_notes, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+            pad, S(70), inner_w, S(20), dlg_hwnd_, nullptr, hinst_, nullptr);
+        SendMessageW(lbl_notes_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
 
-        int notes_top = S(96);
-        int notes_h = ch - notes_top - S(116);
+        int notes_top = S(94);
+        int notes_h = std::max(S(100), ch - notes_top - S(118));
+        notes_frame_rect_ = {pad, notes_top, pad + inner_w, notes_top + notes_h};
         edit_notes_ = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
+            0, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-            pad, notes_top, inner_w, std::max(S(100), notes_h),
+            pad + 1, notes_top + 1, inner_w - 2, notes_h - 2,
             dlg_hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDlgEditNotes)), hinst_, nullptr);
+        TechTheme::ApplyDarkControlTheme(edit_notes_, L"DarkMode_Explorer");
         SendMessageW(edit_notes_, WM_SETFONT, reinterpret_cast<WPARAM>(font_mono_), TRUE);
+        SendMessageW(edit_notes_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(8), S(8)));
         std::wstring notes_w = info_.latest.body_markdown.empty()
                                    ? L"（此版本未附帶詳細文字說明，請點擊「開啟 GitHub 發布頁」查看。）"
                                    : NormalizeLineEndingsCrlf(info_.latest.body_markdown);
         SetWindowTextW(edit_notes_, notes_w.c_str());
 
         int prog_y = ch - S(106);
+        prog_frame_rect_ = {pad, prog_y, pad + inner_w, prog_y + S(18)};
         progress_bar_ = CreateWindowExW(
             0, PROGRESS_CLASSW, nullptr,
             WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
-            pad, prog_y, inner_w, S(20),
+            pad + 1, prog_y + 1, inner_w - 2, S(18) - 2,
             dlg_hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDlgProgress)), hinst_, nullptr);
+        TechTheme::ApplyDarkControlTheme(progress_bar_, L"", L"");
+        SendMessageW(progress_bar_, PBM_SETBKCOLOR, 0, static_cast<LPARAM>(TechTheme::kBgInput));
+        SendMessageW(progress_bar_, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(TechTheme::kAccentPrimary));
         SendMessageW(progress_bar_, PBM_SETRANGE32, 0, 1000);
         SendMessageW(progress_bar_, PBM_SETPOS, 0, 0);
 
         lbl_status_ = CreateWindowExW(
             0, L"STATIC", L"準備就緒 — 點擊下方按鈕即可自動從 GitHub 下載並完成升級。",
             WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS,
-            pad, prog_y + S(24), inner_w, S(20), dlg_hwnd_, nullptr, hinst_, nullptr);
+            pad, prog_y + S(23), inner_w, S(20), dlg_hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_status_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
         int btn_y = ch - S(50);
@@ -603,27 +1184,30 @@ private:
 
         btn_download_ = CreateWindowExW(
             0, L"BUTTON", L"🚀 一鍵下載並自動更新",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             pad, btn_y, w_dl, S(36),
             dlg_hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDlgBtnDownload)), hinst_, nullptr);
         SendMessageW(btn_download_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        TechTheme::AttachTechButton(btn_download_, TechTheme::TechBtnKind::PrimaryEmerald, TechTheme::kBgCanvas);
         if (target_asset_.browser_download_url.empty()) {
             EnableWindow(btn_download_, FALSE);
         }
 
         btn_web_ = CreateWindowExW(
             0, L"BUTTON", L"🌐 開啟 GitHub 發布頁",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             pad + w_dl + gap, btn_y, w_web, S(36),
             dlg_hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDlgBtnOpenWeb)), hinst_, nullptr);
         SendMessageW(btn_web_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_web_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
 
         btn_cancel_ = CreateWindowExW(
             0, L"BUTTON", L"稍後再說",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             pad + w_dl + gap + w_web + gap, btn_y, w_can, S(36),
             dlg_hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDlgBtnCancel)), hinst_, nullptr);
         SendMessageW(btn_cancel_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_cancel_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
     }
 
     void StartDownloadWorker() {
@@ -724,17 +1308,53 @@ private:
     LRESULT DlgProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
             case WM_CREATE:
+                TechTheme::ApplyDarkWindowFrame(dlg_hwnd_);
                 BuildDialogControls();
                 return 0;
 
+            case WM_ERASEBKGND: {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                RECT rc{};
+                GetClientRect(dlg_hwnd_, &rc);
+                FillRect(hdc, &rc, TechTheme::BrushCanvas());
+                return 1;
+            }
+
+            case WM_PAINT: {
+                PAINTSTRUCT ps{};
+                HDC hdc = BeginPaint(dlg_hwnd_, &ps);
+                TechTheme::DrawFrame1PxGdi(hdc, notes_frame_rect_, TechTheme::kBorderSubtle);
+                TechTheme::DrawFrame1PxGdi(hdc, prog_frame_rect_, TechTheme::kBorderSubtle);
+                EndPaint(dlg_hwnd_, &ps);
+                return 0;
+            }
+
+            case WM_DRAWITEM: {
+                auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+                if (dis && dis->CtlType == ODT_BUTTON) {
+                    TechTheme::DrawTechButtonItem(dis, dpi_);
+                    return TRUE;
+                }
+                break;
+            }
+
+            case WM_CTLCOLOREDIT:
             case WM_CTLCOLORSTATIC: {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
                 HWND ctrl = reinterpret_cast<HWND>(lParam);
-                if (ctrl != edit_notes_) {
-                    SetBkMode(hdc, TRANSPARENT);
-                    return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+                if (ctrl == edit_notes_) {
+                    SetBkMode(hdc, OPAQUE);
+                    SetBkColor(hdc, TechTheme::kBgConsole);
+                    SetTextColor(hdc, TechTheme::kTextPrimary);
+                    return reinterpret_cast<LRESULT>(TechTheme::BrushConsole());
                 }
-                break;
+                SetBkMode(hdc, OPAQUE);
+                SetBkColor(hdc, TechTheme::kBgCanvas);
+                SetTextColor(
+                    hdc,
+                    ctrl == lbl_hdr_ ? TechTheme::kAccentBright
+                                     : (ctrl == lbl_notes_ ? TechTheme::kTextPrimary : TechTheme::kTextSecondary));
+                return reinterpret_cast<LRESULT>(TechTheme::BrushCanvas());
             }
 
             case WM_COMMAND: {
@@ -847,6 +1467,10 @@ private:
     ReleaseAssetInfo target_asset_;
     std::filesystem::path downloaded_file_;
 
+    RECT notes_frame_rect_{};
+    RECT prog_frame_rect_{};
+    HWND lbl_hdr_ = nullptr;
+    HWND lbl_notes_ = nullptr;
     HWND edit_notes_ = nullptr;
     HWND progress_bar_ = nullptr;
     HWND lbl_status_ = nullptr;
@@ -910,14 +1534,14 @@ public:
             wc.hIcon = icon_small_ ? icon_small_ : LoadIconW(nullptr, IDI_APPLICATION);
             wc.hIconSm = wc.hIcon;
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+            wc.hbrBackground = TechTheme::BrushCanvas();
             wc.lpszClassName = kClassName;
             RegisterClassExW(&wc);
             registered = true;
         }
 
-        int win_w = MulDiv(780, static_cast<int>(dpi_), 96);
-        int win_h = MulDiv(580, static_cast<int>(dpi_), 96);
+        int win_w = MulDiv(790, static_cast<int>(dpi_), 96);
+        int win_h = MulDiv(584, static_cast<int>(dpi_), 96);
 
         RECT prc{};
         GetWindowRect(parent_, &prc);
@@ -930,7 +1554,7 @@ public:
             WS_EX_DLGMODALFRAME,
             kClassName,
             L"TJCap for Android — 🩺 智慧故障偵測與一鍵診斷報錯中心",
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | WS_CLIPCHILDREN,
             pos_x,
             pos_y,
             win_w,
@@ -1029,6 +1653,7 @@ private:
                                     Utf8ToWide(pspec.title_utf8) + L"）";
                 SetWindowTextW(lbl_headline_, head.c_str());
             }
+            InvalidateRect(lbl_headline_, nullptr, TRUE);
         }
 
         // Synthesize full UTF-8 diagnostic report, then redact sensitive user paths & Android serials
@@ -1169,7 +1794,7 @@ private:
         GetClientRect(hwnd_, &rc);
         int cw = rc.right - rc.left;
         int ch = rc.bottom - rc.top;
-        int pad = S(16);
+        int pad = S(18);
         int inner_w = cw - pad * 2;
 
         lbl_headline_ = CreateWindowExW(
@@ -1178,7 +1803,7 @@ private:
             L"正在執行 8 項系統環境與驅動深度自檢...",
             WS_CHILD | WS_VISIBLE | SS_LEFT,
             pad,
-            S(12),
+            S(13),
             inner_w,
             S(26),
             hwnd_,
@@ -1193,7 +1818,7 @@ private:
             L"🔒 隱私保護：下方診斷報告已自動隱藏您的電腦使用者帳號與手機序號，可安心複製或匯出回報。",
             WS_CHILD | WS_VISIBLE | SS_LEFT,
             pad,
-            S(38),
+            S(40),
             inner_w,
             S(20),
             hwnd_,
@@ -1202,26 +1827,29 @@ private:
             nullptr);
         SendMessageW(lbl_sub, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
-        int edit_top = S(64);
-        int btn_h = S(34);
+        int edit_top = S(65);
+        int btn_h = S(35);
         int btn_y = ch - pad - btn_h;
-        int status_y = btn_y - S(26);
-        int edit_h = std::max(S(140), status_y - S(6) - edit_top);
+        int status_y = btn_y - S(27);
+        int edit_h = std::max(S(140), status_y - S(7) - edit_top);
+        report_frame_rect_ = {pad, edit_top, pad + inner_w, edit_top + edit_h};
 
         edit_report_ = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
+            0,
             L"EDIT",
             L"",
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-            pad,
-            edit_top,
-            inner_w,
-            edit_h,
+            pad + 1,
+            edit_top + 1,
+            inner_w - 2,
+            edit_h - 2,
             hwnd_,
             nullptr,
             hinst_,
             nullptr);
+        TechTheme::ApplyDarkControlTheme(edit_report_, L"DarkMode_Explorer");
         SendMessageW(edit_report_, WM_SETFONT, reinterpret_cast<WPARAM>(font_mono_), TRUE);
+        SendMessageW(edit_report_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(8), S(8)));
         SendMessageW(edit_report_, EM_SETLIMITTEXT, 256 * 1024, 0);
 
         lbl_feedback_ = CreateWindowExW(
@@ -1249,33 +1877,38 @@ private:
         int x = pad;
 
         HWND b1 = CreateWindowExW(
-            0, L"BUTTON", L"🔧 一鍵修復驅動", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, L"BUTTON", L"🔧 一鍵修復驅動", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             x, btn_y, w_rep, btn_h, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRepair)), hinst_, nullptr);
         SendMessageW(b1, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(b1, TechTheme::TechBtnKind::AccentOutline, TechTheme::kBgCanvas);
         x += w_rep + gap;
 
         HWND b2 = CreateWindowExW(
-            0, L"BUTTON", L"📋 複製脫敏報告", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, L"BUTTON", L"📋 複製脫敏報告", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             x, btn_y, w_cpy, btn_h, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCopy)), hinst_, nullptr);
         SendMessageW(b2, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(b2, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
         x += w_cpy + gap;
 
         HWND b3 = CreateWindowExW(
-            0, L"BUTTON", L"💾 匯出報錯檔 (.txt)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, L"BUTTON", L"💾 匯出報錯檔 (.txt)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             x, btn_y, w_sav, btn_h, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnSaveTxt)), hinst_, nullptr);
         SendMessageW(b3, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(b3, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
         x += w_sav + gap;
 
         HWND b4 = CreateWindowExW(
-            0, L"BUTTON", L"🐞 開啟 GitHub 回報問題", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            0, L"BUTTON", L"🐞 開啟 GitHub 回報問題", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             x, btn_y, w_gh, btn_h, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnGitHubIssue)), hinst_, nullptr);
         SendMessageW(b4, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        TechTheme::AttachTechButton(b4, TechTheme::TechBtnKind::PrimaryEmerald, TechTheme::kBgCanvas);
         x += w_gh + gap;
 
         HWND b5 = CreateWindowExW(
-            0, L"BUTTON", L"關閉", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, L"BUTTON", L"關閉", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             x, btn_y, w_cls, btn_h, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnClose)), hinst_, nullptr);
         SendMessageW(b5, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(b5, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
 
         RebuildReportAndRefreshUi();
     }
@@ -1331,17 +1964,54 @@ private:
     LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
             case WM_CREATE:
+                TechTheme::ApplyDarkWindowFrame(hwnd_);
                 BuildDialogControls();
                 return 0;
 
+            case WM_ERASEBKGND: {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                RECT rc{};
+                GetClientRect(hwnd_, &rc);
+                FillRect(hdc, &rc, TechTheme::BrushCanvas());
+                return 1;
+            }
+
+            case WM_PAINT: {
+                PAINTSTRUCT ps{};
+                HDC hdc = BeginPaint(hwnd_, &ps);
+                TechTheme::DrawFrame1PxGdi(hdc, report_frame_rect_, TechTheme::kBorderSubtle);
+                EndPaint(hwnd_, &ps);
+                return 0;
+            }
+
+            case WM_DRAWITEM: {
+                auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+                if (dis && dis->CtlType == ODT_BUTTON) {
+                    TechTheme::DrawTechButtonItem(dis, dpi_);
+                    return TRUE;
+                }
+                break;
+            }
+
+            case WM_CTLCOLOREDIT:
             case WM_CTLCOLORSTATIC: {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
                 HWND ctrl = reinterpret_cast<HWND>(lParam);
-                if (ctrl != edit_report_) {
-                    SetBkMode(hdc, TRANSPARENT);
-                    return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+                if (ctrl == edit_report_) {
+                    SetBkMode(hdc, OPAQUE);
+                    SetBkColor(hdc, TechTheme::kBgConsole);
+                    SetTextColor(hdc, TechTheme::kTextPrimary);
+                    return reinterpret_cast<LRESULT>(TechTheme::BrushConsole());
                 }
-                break;
+                SetBkMode(hdc, OPAQUE);
+                SetBkColor(hdc, TechTheme::kBgCanvas);
+                if (ctrl == lbl_headline_) {
+                    SetTextColor(
+                        hdc, primary_code_ == DiagCode::None ? TechTheme::kAccentBright : TechTheme::kWarnAmber);
+                } else {
+                    SetTextColor(hdc, TechTheme::kTextSecondary);
+                }
+                return reinterpret_cast<LRESULT>(TechTheme::BrushCanvas());
             }
 
             case WM_COMMAND: {
@@ -1420,6 +2090,7 @@ private:
     std::string redacted_report_utf8_;
     std::wstring redacted_report_wide_;
 
+    RECT report_frame_rect_{};
     HWND lbl_headline_ = nullptr;
     HWND edit_report_ = nullptr;
     HWND lbl_feedback_ = nullptr;
@@ -1476,8 +2147,8 @@ void DrawSparklineGdi(
     int h = rc.bottom - rc.top;
     if (w < 8 || h < 6) return;
 
-    HBRUSH box_bg = CreateSolidBrush(RGB(10, 19, 15));
-    HBRUSH box_bd = CreateSolidBrush(RGB(28, 58, 42));
+    HBRUSH box_bg = CreateSolidBrush(TechTheme::kBgConsole);
+    HBRUSH box_bd = CreateSolidBrush(TechTheme::kBorderSubtle);
     FillRect(hdc, &rc, box_bg);
     FrameRect(hdc, &rc, box_bd);
     DeleteObject(box_bg);
@@ -1529,7 +2200,7 @@ void DrawPreviewCanvasGdi(
     HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
 
     RECT local_rc{0, 0, w, h};
-    HBRUSH bg_brush = CreateSolidBrush(has_frame ? RGB(0, 0, 0) : RGB(12, 20, 16));
+    HBRUSH bg_brush = CreateSolidBrush(has_frame ? RGB(0, 0, 0) : TechTheme::kBgConsole);
     FillRect(mem_dc, &local_rc, bg_brush);
     DeleteObject(bg_brush);
 
@@ -1563,12 +2234,12 @@ void DrawPreviewCanvasGdi(
     } else {
         SetBkMode(mem_dc, TRANSPARENT);
         HGDIOBJ old_font = SelectObject(mem_dc, font_bold);
-        SetTextColor(mem_dc, RGB(205, 214, 230));
+        SetTextColor(mem_dc, TechTheme::kTextPrimary);
         RECT t1{12, h / 2 - 26, w - 12, h / 2};
         DrawTextW(mem_dc, idle_title.c_str(), -1, &t1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         SelectObject(mem_dc, font_normal);
-        SetTextColor(mem_dc, RGB(128, 140, 162));
+        SetTextColor(mem_dc, TechTheme::kTextMuted);
         RECT t2{12, h / 2 + 2, w - 12, h / 2 + 26};
         DrawTextW(mem_dc, idle_subtitle.c_str(), -1, &t2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(mem_dc, old_font);
@@ -1583,22 +2254,20 @@ void DrawPreviewCanvasGdi(
         int pill_h = static_cast<int>(calc_rc.bottom - calc_rc.top) + 8;
         RECT pill_rc{8, 8, 8 + pill_w, 8 + pill_h};
 
-        HBRUSH pill_bg = CreateSolidBrush(badge_is_toast ? RGB(18, 68, 40) : RGB(20, 24, 32));
-        HBRUSH pill_bd = CreateSolidBrush(badge_is_toast ? RGB(54, 206, 118) : RGB(42, 198, 118));
-        FillRect(mem_dc, &pill_rc, pill_bg);
-        FrameRect(mem_dc, &pill_rc, pill_bd);
-        DeleteObject(pill_bg);
-        DeleteObject(pill_bd);
+        TechTheme::DrawRoundedBoxGdi(
+            mem_dc,
+            pill_rc,
+            4,
+            badge_is_toast ? RGB(14, 58, 42) : RGB(13, 20, 27),
+            badge_is_toast ? TechTheme::kAccentBright : TechTheme::kBorderAccent);
 
-        SetTextColor(mem_dc, badge_is_toast ? RGB(220, 255, 232) : RGB(236, 242, 252));
+        SetTextColor(mem_dc, badge_is_toast ? RGB(220, 255, 236) : TechTheme::kTextPrimary);
         DrawTextW(mem_dc, badge_text.c_str(), -1, &pill_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(mem_dc, old_f);
     }
 
     if (draw_border) {
-        HBRUSH border_br = CreateSolidBrush(RGB(62, 72, 92));
-        FrameRect(mem_dc, &local_rc, border_br);
-        DeleteObject(border_br);
+        TechTheme::DrawFrame1PxGdi(mem_dc, local_rc, TechTheme::kBorderSubtle);
     }
 
     BitBlt(dst_hdc, target_rc.left, target_rc.top, w, h, mem_dc, 0, 0, SRCCOPY);
@@ -1655,7 +2324,7 @@ public:
 
         const wchar_t* kCls = L"TJCapLiveMonitorWndClass";
         if (!dark_bg_brush_) {
-            dark_bg_brush_ = CreateSolidBrush(RGB(10, 12, 16));
+            dark_bg_brush_ = CreateSolidBrush(TechTheme::kBgCanvas);
         }
         static bool registered = false;
         if (!registered) {
@@ -1720,6 +2389,7 @@ public:
             this);
         if (!hwnd_) return;
 
+        TechTheme::ApplyDarkWindowFrame(hwnd_);
         if (icon_big_) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
         if (icon_small_) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
 
@@ -2166,7 +2836,7 @@ public:
             GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
         icon_banner_ = static_cast<HICON>(LoadImageW(
             hInst, MAKEINTRESOURCEW(IDI_APP_MAIN_ICON), IMAGE_ICON,
-            Scale(64, dpi), Scale(64, dpi), LR_DEFAULTCOLOR));
+            Scale(56, dpi), Scale(56, dpi), LR_DEFAULTCOLOR));
 
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
@@ -2176,7 +2846,7 @@ public:
         wc.hIcon = icon_big_ ? icon_big_ : LoadIconW(nullptr, IDI_APPLICATION);
         wc.hIconSm = icon_small_ ? icon_small_ : wc.hIcon;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.hbrBackground = TechTheme::BrushCanvas();
         wc.lpszClassName = L"TJCapForAndroidGuiWndClass";
         RegisterClassExW(&wc);
 
@@ -2184,20 +2854,21 @@ public:
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         int work_w = std::max<int>(640, work.right - work.left);
         int work_h = std::max<int>(560, work.bottom - work.top);
-        int win_w = std::min<int>(Scale(820, dpi), work_w);
-        int win_h = std::min<int>(Scale(788, dpi), work_h);
+        int win_w = std::min<int>(Scale(844, dpi), work_w);
+        int win_h = std::min<int>(Scale(824, dpi), work_h);
         int pos_x = work.left + (work_w - win_w) / 2;
         int pos_y = std::max<int>(work.top, work.top + (work_h - win_h) / 2);
 
         hwnd_ = CreateWindowExW(
             0,
             wc.lpszClassName,
-            L"TJCap for Android v" ANDROID_VCAM_VER_DISPLAY_WSTR L" — 智慧擷取控制台 (故障偵測報錯 × 健康度儀表板 × 即時預覽)",
+            L"TJCap for Android v" ANDROID_VCAM_VER_DISPLAY_WSTR L" — 智慧擷取控制台 (雙模免Root × 雙端音訊控制 × 健康度儀表板)",
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
             pos_x, pos_y, win_w, win_h,
             nullptr, nullptr, hInst, this);
         if (!hwnd_) return false;
 
+        TechTheme::ApplyDarkWindowFrame(hwnd_);
         if (icon_big_) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
         if (icon_small_) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
 
@@ -2251,9 +2922,9 @@ private:
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
         };
 
-        font_normal_ = make_font(98, FW_NORMAL, L"Microsoft JhengHei UI");
-        font_bold_ = make_font(105, FW_SEMIBOLD, L"Microsoft JhengHei UI");
-        font_title_ = make_font(125, FW_BOLD, L"Microsoft JhengHei UI");
+        font_normal_ = make_font(96, FW_NORMAL, L"Microsoft JhengHei UI");
+        font_bold_ = make_font(103, FW_SEMIBOLD, L"Microsoft JhengHei UI");
+        font_title_ = make_font(122, FW_BOLD, L"Microsoft JhengHei UI");
         font_mono_ = make_font(92, FW_NORMAL, L"Consolas");
         font_metric_ = make_font(132, FW_BOLD, L"Microsoft JhengHei UI");
         font_small_ = make_font(85, FW_NORMAL, L"Microsoft JhengHei UI");
@@ -2269,37 +2940,36 @@ private:
         int margin = Scale(18, dpi);
         int content_w = cw - margin * 2;
 
-        // Top banner: y = 10 .. 130
-        banner_rect_ = {margin, Scale(10, dpi), cw - margin, Scale(130, dpi)};
+        // Top Tech Status Banner: y = 10 .. 128
+        banner_rect_ = {margin, Scale(10, dpi), cw - margin, Scale(128, dpi)};
 
-        // Group 1: Preferences (y = 138 .. 322)
-        int grp1_y = Scale(138, dpi);
-        int grp1_h = Scale(184, dpi);
-        HWND grp_pref = CreateWindowExW(
-            0, L"BUTTON", L"雙模連線方式（免裝 App 直連 ／ 免開 USB 偵錯 Companion APK）、畫質上限與音訊設定",
-            WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-            margin, grp1_y, content_w, grp1_h, hwnd_, nullptr, hinst_, nullptr);
-        SendMessageW(grp_pref, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        // Card 1: Connection, Video Cap & Dual-Side Audio Preferences (y = 136 .. 358)
+        int grp1_y = Scale(136, dpi);
+        int grp1_h = Scale(222, dpi);
+        pref_card_rect_ = {margin, grp1_y, margin + content_w, grp1_y + grp1_h};
 
-        int lbl_w = Scale(158, dpi);
+        int lbl_w = Scale(156, dpi);
         int combo_w = content_w - lbl_w - Scale(28, dpi);
+        constexpr DWORD kComboStyle =
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
 
         // Row 0: Connection Transport Mode + Companion APK Folder button
-        int row_conn_y = grp1_y + Scale(25, dpi);
+        int row_conn_y = grp1_y + Scale(35, dpi);
         HWND lbl_conn = CreateWindowExW(
-            0, L"STATIC", L"USB-C 擷取連線模式：",
+            0, L"STATIC", L"USB-C 擷取連線模式",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
             margin + Scale(14, dpi), row_conn_y, lbl_w, Scale(26, dpi), hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_conn, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
-        int apk_btn_w = Scale(112, dpi);
+        int apk_btn_w = Scale(110, dpi);
         int conn_combo_w = combo_w - apk_btn_w - Scale(6, dpi);
         combo_conn_mode_ = CreateWindowExW(
             0, L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+            kComboStyle,
             margin + Scale(14, dpi) + lbl_w, row_conn_y, conn_combo_w, Scale(220, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboConnMode)), hinst_, nullptr);
         SendMessageW(combo_conn_mode_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechCombo(combo_conn_mode_, TechTheme::kBgCard);
         SendMessageW(combo_conn_mode_, CB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(L"⚡ 免裝手機 App 直連（推薦：透過「USB 偵錯」，免裝 APK、全系統內錄）"));
         SendMessageW(combo_conn_mode_, CB_ADDSTRING, 0,
@@ -2310,42 +2980,45 @@ private:
 
         btn_open_apk_ = CreateWindowExW(
             0, L"BUTTON", L"📲 取得 APK",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            margin + Scale(14, dpi) + lbl_w + conn_combo_w + Scale(6, dpi), row_conn_y - Scale(1, dpi),
-            apk_btn_w, Scale(27, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            margin + Scale(14, dpi) + lbl_w + conn_combo_w + Scale(6, dpi), row_conn_y,
+            apk_btn_w, Scale(26, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnOpenApk)), hinst_, nullptr);
         SendMessageW(btn_open_apk_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_open_apk_, TechTheme::TechBtnKind::AccentOutline, TechTheme::kBgCard);
 
         // Row 1: Max Selectable Resolution & Adaptive Aspect Ratio
-        int row0_y = grp1_y + Scale(57, dpi);
+        int row0_y = grp1_y + Scale(67, dpi);
         HWND lbl_res = CreateWindowExW(
-            0, L"STATIC", L"最大解析度與比例選項：",
+            0, L"STATIC", L"最大解析度與比例",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
             margin + Scale(14, dpi), row0_y, lbl_w, Scale(26, dpi), hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_res, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
         combo_res_mode_ = CreateWindowExW(
             0, L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+            kComboStyle,
             margin + Scale(14, dpi) + lbl_w, row0_y, combo_w, Scale(240, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboResMode)), hinst_, nullptr);
         SendMessageW(combo_res_mode_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechCombo(combo_res_mode_, TechTheme::kBgCard);
         PopulateResolutionOptionsForSpeed(UsbLinkSpeed::Unknown, true);
 
         // Row 2: Target FPS & Orientation Lock policy
-        int row1_y = grp1_y + Scale(89, dpi);
+        int row1_y = grp1_y + Scale(99, dpi);
         HWND lbl_bar = CreateWindowExW(
-            0, L"STATIC", L"目標幀率與畫面方向：",
+            0, L"STATIC", L"目標幀率與畫面方向",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
             margin + Scale(14, dpi), row1_y, lbl_w, Scale(26, dpi), hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_bar, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
         combo_status_bar_ = CreateWindowExW(
             0, L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+            kComboStyle,
             margin + Scale(14, dpi) + lbl_w, row1_y, combo_w, Scale(200, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboStatusBar)), hinst_, nullptr);
         SendMessageW(combo_status_bar_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechCombo(combo_status_bar_, TechTheme::kBgCard);
         SendMessageW(combo_status_bar_, CB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(L"🔒 60 FPS 穩定直播模式（推薦：鎖定初始橫直向，OBS 畫布零閃爍）"));
         SendMessageW(combo_status_bar_, CB_ADDSTRING, 0,
@@ -2354,52 +3027,74 @@ private:
                      reinterpret_cast<LPARAM>(L"🔄 60 FPS 自動跟隨旋轉（手機旋轉時即時切換直向／橫向比例）"));
         SendMessageW(combo_status_bar_, CB_SETCURSEL, 0, 0);
 
-        // Row 3: PC Audio Routing / Monitoring
-        int row2_y = grp1_y + Scale(121, dpi);
+        // Row 3: Phone vs. PC Audio Output Mode (Default = PC/OBS Only, Phone Auto-Muted!)
+        int row_paud_y = grp1_y + Scale(131, dpi);
+        HWND lbl_paud = CreateWindowExW(
+            0, L"STATIC", L"手機與電腦發聲模式",
+            WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
+            margin + Scale(14, dpi), row_paud_y, lbl_w, Scale(26, dpi), hwnd_, nullptr, hinst_, nullptr);
+        SendMessageW(lbl_paud, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+
+        combo_phone_audio_ = CreateWindowExW(
+            0, L"COMBOBOX", L"",
+            kComboStyle,
+            margin + Scale(14, dpi) + lbl_w, row_paud_y, combo_w, Scale(200, dpi),
+            hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboPhoneAudio)), hinst_, nullptr);
+        SendMessageW(combo_phone_audio_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechCombo(combo_phone_audio_, TechTheme::kBgCard);
+        SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🔇 僅電腦／OBS 發聲（預設：手機自動靜音，適合戴電腦耳機／開語音）"));
+        SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🔊 手機與電腦同步發聲（Android 13+ 手機喇叭與電腦同時出聲）"));
+        SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🚫 純畫面投影（不擷取手機聲音，僅維持手機本機播放）"));
+        SendMessageW(combo_phone_audio_, CB_SETCURSEL, 0, 0);
+
+        // Row 4: PC Audio Routing / Monitoring Endpoint
+        int row2_y = grp1_y + Scale(163, dpi);
         HWND lbl_aud = CreateWindowExW(
-            0, L"STATIC", L"電腦端音訊監聽／轉發：",
+            0, L"STATIC", L"電腦端音訊監聽裝置",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
             margin + Scale(14, dpi), row2_y, lbl_w, Scale(26, dpi), hwnd_, nullptr, hinst_, nullptr);
         SendMessageW(lbl_aud, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
 
         combo_audio_ = CreateWindowExW(
             0, L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+            kComboStyle,
             margin + Scale(14, dpi) + lbl_w, row2_y, combo_w, Scale(240, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboAudioOut)), hinst_, nullptr);
         SendMessageW(combo_audio_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechCombo(combo_audio_, TechTheme::kBgCard);
         PopulateAudioEndpoints();
 
-        // Row 4: GPU Hardware Decode
-        int row3_y = grp1_y + Scale(153, dpi);
+        // Row 5: GPU Hardware Decode Modern Toggle Switch
+        int row3_y = grp1_y + Scale(194, dpi);
         chk_hw_decode_ = CreateWindowExW(
-            0, L"BUTTON", L"啟用 GPU 硬體超低延遲解碼 (D3D11VA，2K+60/120fps 建議保持開啟)",
+            0, L"BUTTON", L"啟用 GPU 硬體超低延遲解碼 (D3D11VA，2K+ 60/120fps 建議保持開啟)",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
             margin + Scale(14, dpi), row3_y, content_w - Scale(28, dpi), Scale(22, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdChkHwDecode)), hinst_, nullptr);
         SendMessageW(chk_hw_decode_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
         SendMessageW(chk_hw_decode_, BM_SETCHECK, BST_CHECKED, 0);
+        TechTheme::AttachTechToggle(chk_hw_decode_, TechTheme::kBgCard);
 
-        // Group 2: One-Click Action Buttons (y = 330 .. 444)
-        int grp2_y = Scale(330, dpi);
-        int grp2_h = Scale(114, dpi);
-        HWND grp_act = CreateWindowExW(
-            0, L"BUTTON", L"一鍵自動化操作",
-            WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-            margin, grp2_y, content_w, grp2_h, hwnd_, nullptr, hinst_, nullptr);
-        SendMessageW(grp_act, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        // Card 2: One-Click Action Buttons (y = 366 .. 478)
+        int grp2_y = Scale(366, dpi);
+        int grp2_h = Scale(112, dpi);
+        action_card_rect_ = {margin, grp2_y, margin + content_w, grp2_y + grp2_h};
 
         int btn_pad = Scale(14, dpi);
         int inner_w = content_w - btn_pad * 2;
-        int main_btn_y = grp2_y + Scale(24, dpi);
+        int main_btn_y = grp2_y + Scale(30, dpi);
         btn_smart_start_ = CreateWindowExW(
             0, L"BUTTON", L"🚀 智慧一鍵啟動（自動檢查安裝驅動 ➔ 開始 2K+ 原生投影）",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            margin + btn_pad, main_btn_y, inner_w, Scale(40, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            margin + btn_pad, main_btn_y, inner_w, Scale(38, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnSmartStart)), hinst_, nullptr);
         SendMessageW(btn_smart_start_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        TechTheme::AttachTechButton(btn_smart_start_, TechTheme::TechBtnKind::PrimaryEmerald, TechTheme::kBgCard);
 
-        int sub_btn_y = main_btn_y + Scale(46, dpi);
+        int sub_btn_y = main_btn_y + Scale(43, dpi);
         int gap = Scale(7, dpi);
         int avail_btn_w = inner_w - gap * 5;
         int w_mock = avail_btn_w * 18 / 100;
@@ -2412,77 +3107,86 @@ private:
         int cur_x = margin + btn_pad;
         btn_mock_ = CreateWindowExW(
             0, L"BUTTON", L"🧪 免手機自測",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_mock, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_mock, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnMockTest)), hinst_, nullptr);
         SendMessageW(btn_mock_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_mock_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
         cur_x += w_mock + gap;
 
         btn_repair_ = CreateWindowExW(
             0, L"BUTTON", L"🔧 安裝／修復驅動",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_rep, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_rep, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnRepairDriver)), hinst_, nullptr);
         SendMessageW(btn_repair_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_repair_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
         cur_x += w_rep + gap;
 
         btn_diagnostics_ = CreateWindowExW(
             0, L"BUTTON", L"🩺 診斷報錯",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_diag, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_diag, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnDiagnostics)), hinst_, nullptr);
         SendMessageW(btn_diagnostics_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        TechTheme::AttachTechButton(btn_diagnostics_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
         cur_x += w_diag + gap;
 
         btn_obs_guide_ = CreateWindowExW(
             0, L"BUTTON", L"📋 連線教學",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_obs, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_obs, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnCopyObsGuide)), hinst_, nullptr);
         SendMessageW(btn_obs_guide_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_obs_guide_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
         cur_x += w_obs + gap;
 
         btn_update_ = CreateWindowExW(
             0, L"BUTTON", L"🔄 檢查更新",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_upd, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_upd, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnCheckUpdate)), hinst_, nullptr);
         SendMessageW(btn_update_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_update_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
         cur_x += w_upd + gap;
 
         btn_uninstall_ = CreateWindowExW(
             0, L"BUTTON", L"🗑 完整移除",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            cur_x, sub_btn_y, w_uninst, Scale(34, dpi),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+            cur_x, sub_btn_y, w_uninst, Scale(32, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnUninstall)), hinst_, nullptr);
         SendMessageW(btn_uninstall_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_uninstall_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCard);
 
-        // Group 3: Live Stream Health Telemetry Dashboard (FPS / Bitrate Mbps / Decode Latency ms / Health Grade)
-        telemetry_rect_ = {margin, Scale(452, dpi), cw - margin, Scale(524, dpi)};
+        // Card 3: Live Stream Health Telemetry Dashboard (FPS / Bitrate Mbps / Decode Latency ms / Health Grade)
+        telemetry_rect_ = {margin, Scale(486, dpi), cw - margin, Scale(558, dpi)};
 
-        // Group 4: Split Lower Section — Left: Live Diagnostics Log | Right: Low-Load Live Preview & 1:1 Lossless Screenshot
+        // Lower Split Section — Left: Dark Terminal Log | Right: Low-Load Live Preview & 1:1 Lossless Screenshot
         int split_gap = Scale(14, dpi);
         int left_w = (content_w - split_gap) * 53 / 100;
         int right_x = margin + left_w + split_gap;
         int right_w = (cw - margin) - right_x;
 
-        int log_lbl_y = Scale(532, dpi);
-        HWND lbl_log = CreateWindowExW(
+        int log_lbl_y = Scale(566, dpi);
+        lbl_log_ = CreateWindowExW(
             0, L"STATIC",
-            L"即時狀態、解析度比例與碼率監控日誌：",
+            L"即時狀態、解析度比例與碼率監控日誌",
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
             margin, log_lbl_y, left_w, Scale(22, dpi), hwnd_, nullptr, hinst_, nullptr);
-        SendMessageW(lbl_log, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        SendMessageW(lbl_log_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
 
         int edit_y = log_lbl_y + Scale(24, dpi);
         int bottom_margin = Scale(12, dpi);
-        int edit_h = (rc.bottom - rc.top) - edit_y - bottom_margin;
+        int edit_h = std::max(Scale(72, dpi), static_cast<int>((rc.bottom - rc.top) - edit_y - bottom_margin));
+        log_frame_rect_ = {margin, edit_y, margin + left_w, edit_y + edit_h};
         edit_log_ = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
+            0, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-            margin, edit_y, left_w, std::max(72, edit_h),
+            margin + 1, edit_y + 1, left_w - 2, edit_h - 2,
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdEditLog)), hinst_, nullptr);
+        TechTheme::ApplyDarkControlTheme(edit_log_, L"DarkMode_Explorer");
         SendMessageW(edit_log_, WM_SETFONT, reinterpret_cast<WPARAM>(font_mono_), TRUE);
+        SendMessageW(edit_log_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Scale(8, dpi), Scale(8, dpi)));
         SendMessageW(edit_log_, EM_SETLIMITTEXT, 256 * 1024, 0);
 
         chk_inline_preview_ = CreateWindowExW(
@@ -2492,6 +3196,7 @@ private:
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdChkInlinePreview)), hinst_, nullptr);
         SendMessageW(chk_inline_preview_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
         SendMessageW(chk_inline_preview_, BM_SETCHECK, BST_CHECKED, 0);
+        TechTheme::AttachTechToggle(chk_inline_preview_, TechTheme::kBgCanvas);
         inline_preview_enabled_ = true;
 
         int preview_btn_h = Scale(30, dpi);
@@ -2500,7 +3205,7 @@ private:
             right_x,
             edit_y,
             cw - margin,
-            std::max(edit_y + Scale(54, dpi), preview_btn_y - Scale(6, dpi)),
+            std::max(edit_y + Scale(48, dpi), preview_btn_y - Scale(6, dpi)),
         };
 
         int p_gap = Scale(6, dpi);
@@ -2512,26 +3217,29 @@ private:
 
         btn_popout_monitor_ = CreateWindowExW(
             0, L"BUTTON", L"🖥 獨立大視窗",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             px, preview_btn_y, w_pop, preview_btn_h,
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnPopoutMonitor)), hinst_, nullptr);
         SendMessageW(btn_popout_monitor_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_popout_monitor_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
         px += w_pop + p_gap;
 
         btn_screenshot_ = CreateWindowExW(
             0, L"BUTTON", L"📸 原畫質截圖",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             px, preview_btn_y, w_shot, preview_btn_h,
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnScreenshot)), hinst_, nullptr);
         SendMessageW(btn_screenshot_, WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+        TechTheme::AttachTechButton(btn_screenshot_, TechTheme::TechBtnKind::AccentOutline, TechTheme::kBgCanvas);
         px += w_shot + p_gap;
 
         btn_open_shots_ = CreateWindowExW(
             0, L"BUTTON", L"📂 圖庫",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             px, preview_btn_y, w_dir, preview_btn_h,
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnOpenScreenshots)), hinst_, nullptr);
         SendMessageW(btn_open_shots_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
+        TechTheme::AttachTechButton(btn_open_shots_, TechTheme::TechBtnKind::Secondary, TechTheme::kBgCanvas);
 
         live_monitor_ = std::make_unique<LiveMonitorWindow>(
             hinst_,
@@ -2544,7 +3252,7 @@ private:
 
         AppendLogLine(
             L"[歡迎] 歡迎使用 TJCap for Android v" ANDROID_VCAM_VER_DISPLAY_WSTR
-            L"！新增「🩺 智慧故障偵測與一鍵診斷報錯中心（含自動軟解自癒、隱私脫敏與 GitHub 回報）」！");
+            L"！全新深色簡約科技控制台，預設「🔇 僅電腦／OBS 發聲（手機自動靜音）」，亦可隨時切換雙端同步出聲！");
         RefreshHealthAndUi(true);
         TickTelemetryDashboard(true);
         SetTimer(hwnd_, kTimerRefreshId, 2000, nullptr);
@@ -2697,26 +3405,24 @@ private:
         audio_endpoint_matches_.clear();
 
         SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"自動偵測 VB-Audio Virtual Cable（預設，供 Discord/Zoom 收音）"));
+                     reinterpret_cast<LPARAM>(L"自動偵測 VB-Audio Virtual Cable（供 Discord/Zoom 虛擬麥克風收音）"));
         audio_endpoint_matches_.push_back(L"__AUTO__");
 
         SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"僅輸出至 OBS「TJCap for Android (Audio)」（不在電腦喇叭播放）"));
+                     reinterpret_cast<LPARAM>(L"僅輸出至 OBS「TJCap for Android (Audio)」（不在電腦喇叭直接播放）"));
         audio_endpoint_matches_.push_back(L"__NONE__");
 
         SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"🎧 電腦監聽：跟隨 Windows 預設播放裝置（插拔耳機自動切換）"));
+                     reinterpret_cast<LPARAM>(L"🎧 電腦監聽：跟隨 Windows 預設播放裝置（插拔耳機／喇叭自動切換）"));
         audio_endpoint_matches_.push_back(L"__DEFAULT__");
 
         auto eps = WasapiAudioRouter::EnumerateRenderEndpoints();
         for (const auto& ep : eps) {
             std::wstring wname = Utf8ToWide(ep.friendly_name_utf8);
-            std::wstring label = L"🎧 同步播放／轉發至：" + wname;
+            std::wstring label = L"🎧 指定輸出至：" + wname;
             SendMessageW(combo_audio_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             audio_endpoint_matches_.push_back(wname);
         }
-        // Without VB-Audio Virtual Cable the "auto" route plays nothing on the PC, so default to
-        // following the Windows default output (speakers / headphones) for local monitoring.
         bool has_vb_cable = false;
         for (const auto& ep : eps) {
             std::wstring low = Utf8ToWide(ep.friendly_name_utf8);
@@ -2794,41 +3500,93 @@ private:
         prev_android_usb_ = health_.android_usb;
 
         if (running) {
+            TechTheme::SetTechButtonKind(btn_smart_start_, TechTheme::TechBtnKind::DangerStop);
             if (running_mock_) {
                 SetWindowTextW(btn_smart_start_, L"■ 停止自測訊號");
                 SetWindowTextW(btn_mock_, L"■ 停止自測");
+                TechTheme::SetTechButtonKind(btn_mock_, TechTheme::TechBtnKind::DangerStop);
+                EnableWindow(btn_mock_, TRUE);
             } else {
-                SetWindowTextW(btn_smart_start_, L"■ 停止 Android 投影擷取（安全移除 ADB 轉發通道）");
+                SetWindowTextW(btn_smart_start_, L"■ 停止 Android 投影擷取（安全釋放 USB 通道）");
                 SetWindowTextW(btn_mock_, L"🧪 免手機自測");
+                TechTheme::SetTechButtonKind(btn_mock_, TechTheme::TechBtnKind::Secondary);
                 EnableWindow(btn_mock_, FALSE);
             }
             EnableWindow(combo_conn_mode_, FALSE);
             EnableWindow(combo_res_mode_, FALSE);
             EnableWindow(combo_status_bar_, FALSE);
+            EnableWindow(combo_phone_audio_, FALSE);
             EnableWindow(combo_audio_, FALSE);
             EnableWindow(chk_hw_decode_, FALSE);
             EnableWindow(btn_repair_, FALSE);
             EnableWindow(btn_update_, FALSE);
         } else {
+            TechTheme::SetTechButtonKind(btn_smart_start_, TechTheme::TechBtnKind::PrimaryEmerald);
+            TechTheme::SetTechButtonKind(btn_mock_, TechTheme::TechBtnKind::Secondary);
             bool needs_setup = (health_.dshow != DshowRegState::Ready);
             if (needs_setup) {
                 SetWindowTextW(btn_smart_start_,
-                               L"🚀 智慧一鍵啟動（自動註冊 TJCap for Android 虛擬擷取卡 ➔ 開始投影）");
+                               L"🚀 智慧一鍵啟動（自動註冊 TJCap 虛擬擷取卡 ➔ 開始投影）");
             } else {
-                SetWindowTextW(btn_smart_start_, L"▶ 開始 Android USB-C 有線投影擷取（免 Root · 免裝手機 App）");
+                SetWindowTextW(btn_smart_start_, L"▶ 開始 Android USB-C 有線投影擷取（免 Root · 超低延遲）");
             }
             SetWindowTextW(btn_mock_, L"🧪 免手機自測");
             EnableWindow(btn_mock_, TRUE);
             EnableWindow(combo_conn_mode_, TRUE);
             EnableWindow(combo_res_mode_, TRUE);
             EnableWindow(combo_status_bar_, TRUE);
-            EnableWindow(combo_audio_, TRUE);
+            EnableWindow(combo_phone_audio_, TRUE);
+            bool dev_audio_enabled =
+                (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 2);
+            EnableWindow(combo_audio_, dev_audio_enabled ? TRUE : FALSE);
             EnableWindow(chk_hw_decode_, TRUE);
             EnableWindow(btn_repair_, TRUE);
             EnableWindow(btn_update_, checking_update_.load(std::memory_order_acquire) ? FALSE : TRUE);
         }
 
+        TechTheme::SetTechButtonKind(
+            btn_diagnostics_,
+            recent_faults_.empty() ? TechTheme::TechBtnKind::Secondary : TechTheme::TechBtnKind::WarningAlert);
+        TechTheme::SetTechButtonKind(
+            btn_update_,
+            cached_update_.update_available ? TechTheme::TechBtnKind::AccentOutline : TechTheme::TechBtnKind::Secondary);
+
         InvalidateRect(hwnd_, &banner_rect_, FALSE);
+    }
+
+    void PaintSectionCards(HDC hdc) {
+        UINT dpi = GetSystemDpiSafe(hwnd_);
+        int rad = Scale(8, dpi);
+
+        auto draw_card = [&](const RECT& card_rc, const wchar_t* title_txt, bool with_divider) {
+            TechTheme::DrawRoundedBoxGdi(hdc, card_rc, rad, TechTheme::kBgCard, TechTheme::kBorderSubtle);
+
+            RECT pill{card_rc.left + Scale(14, dpi), card_rc.top + Scale(10, dpi),
+                      card_rc.left + Scale(17, dpi), card_rc.top + Scale(23, dpi)};
+            HBRUSH acc_br = CreateSolidBrush(TechTheme::kAccentPrimary);
+            FillRect(hdc, &pill, acc_br);
+            DeleteObject(acc_br);
+
+            HGDIOBJ old_f = SelectObject(hdc, font_bold_);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, TechTheme::kAccentBright);
+            RECT hdr_rc{card_rc.left + Scale(24, dpi), card_rc.top + Scale(6, dpi),
+                        card_rc.right - Scale(14, dpi), card_rc.top + Scale(27, dpi)};
+            DrawTextW(hdc, title_txt, -1, &hdr_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            SelectObject(hdc, old_f);
+
+            if (with_divider) {
+                RECT div{card_rc.left + Scale(14, dpi), card_rc.top + Scale(29, dpi),
+                         card_rc.right - Scale(14, dpi), card_rc.top + Scale(30, dpi)};
+                HBRUSH div_br = CreateSolidBrush(RGB(26, 38, 49));
+                FillRect(hdc, &div, div_br);
+                DeleteObject(div_br);
+            }
+        };
+
+        draw_card(pref_card_rect_, L"連線通道、畫質上限與手機／電腦雙端音訊控制", true);
+        draw_card(action_card_rect_, L"智慧一鍵啟動與系統維護工具", false);
+        TechTheme::DrawFrame1PxGdi(hdc, log_frame_rect_, TechTheme::kBorderSubtle);
     }
 
     void PaintStatusBanner(HDC hdc) {
@@ -2836,62 +3594,66 @@ private:
         int h = banner_rect_.bottom - banner_rect_.top;
         if (w <= 0 || h <= 0) return;
 
+        UINT dpi = GetSystemDpiSafe(hwnd_);
         HDC mem_dc = CreateCompatibleDC(hdc);
         HBITMAP mem_bmp = CreateCompatibleBitmap(hdc, w, h);
         HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
 
+        RECT local_rc{0, 0, w, h};
+        FillRect(mem_dc, &local_rc, TechTheme::BrushCanvas());
+
         bool running = host_running_.load(std::memory_order_acquire);
-        // Emerald Green TJCap for Android theme!
-        COLORREF bg_color = RGB(235, 249, 241);
-        COLORREF accent_color = RGB(16, 136, 78);
+        COLORREF card_fill = TechTheme::kBgHeader;
+        COLORREF border_color = TechTheme::kBorderSubtle;
+        COLORREF accent_color = TechTheme::kAccentBright;
         std::wstring headline;
 
         if (running) {
-            bg_color = RGB(224, 248, 234);
-            accent_color = RGB(12, 146, 74);
+            card_fill = RGB(12, 26, 22);
+            border_color = TechTheme::kBorderAccent;
+            accent_color = TechTheme::kAccentBright;
             headline = running_mock_
-                           ? L"🟢 TJCap for Android 正在輸出自測動態彩條與 48kHz 測試音（請開啟 OBS 預覽）"
-                           : L"🟢 TJCap for Android 有線投影執行中（已鎖定所選解析度 + 48kHz 系統內錄音訊）";
+                           ? L"🟢 自測訊號輸出中 — 動態彩條 + 48kHz 立體聲測試音（請開啟 OBS 預覽）"
+                           : L"🟢 USB-C 高畫質投影執行中 — 畫布比例已鎖定 · 超低延遲數位音訊串流";
         } else if (health_.android_usb == AndroidUsbState::PluggedHardwareFault) {
-            bg_color = RGB(255, 241, 240);
-            accent_color = RGB(196, 43, 28);
-            headline = L"⚠️ 偵測到 USB 節點異常（請點「安裝／修復驅動」清除舊版過濾層後重開機，或換線改插主機板後方孔）";
+            card_fill = RGB(28, 15, 18);
+            border_color = RGB(153, 42, 48);
+            accent_color = TechTheme::kFaultRose;
+            headline = L"⚠️ 偵測到 USB 節點異常 — 請點「安裝／修復驅動」清除舊過濾層後重開機，或改插主機板後方孔";
         } else if (health_.android_usb == AndroidUsbState::PluggedUnauthorized) {
-            bg_color = RGB(255, 248, 232);
-            accent_color = RGB(180, 105, 14);
-            headline = L"📱 請解鎖 Android 手機，在螢幕彈窗勾選「一律允許」並點擊「允許 USB 偵錯」！";
+            card_fill = RGB(26, 21, 13);
+            border_color = RGB(146, 98, 22);
+            accent_color = TechTheme::kWarnAmber;
+            headline = L"📱 請解鎖 Android 手機，在彈窗勾選「一律允許」並點擊「允許 USB 偵錯」";
         } else if (health_.android_usb == AndroidUsbState::PluggedNoUsbDebug) {
-            bg_color = RGB(255, 248, 232);
-            accent_color = RGB(180, 105, 14);
-            headline = L"⚡ 已偵測 Android 手機！請開啟手機「開發者選項 ➔ USB 偵錯」（點下方教學看步驟）";
+            card_fill = RGB(26, 21, 13);
+            border_color = RGB(146, 98, 22);
+            accent_color = TechTheme::kWarnAmber;
+            headline = L"⚡ 已偵測 Android 手機 — 請開啟「開發者選項 ➔ USB 偵錯」或改選 AOA 免偵錯模式";
         } else if (health_.dshow != DshowRegState::Ready) {
-            bg_color = RGB(236, 250, 242);
-            accent_color = RGB(18, 134, 76);
-            headline = L"🚀 準備開始：點擊下方「智慧一鍵啟動」自動註冊虛擬擷取卡並開始 2K+ 原生投影";
+            border_color = TechTheme::kBorderAccent;
+            accent_color = TechTheme::kAccentBright;
+            headline = L"🚀 準備就緒 — 點擊「智慧一鍵啟動」自動註冊虛擬擷取卡並開始 2K+ 原生投影";
         } else if (health_.android_usb == AndroidUsbState::PluggedReady) {
-            bg_color = RGB(228, 248, 236);
-            accent_color = RGB(14, 140, 76);
-            headline = L"✅ Android 裝置與虛擬擷取卡皆已就緒！確認畫質後點擊「開始有線投影擷取」";
+            card_fill = RGB(12, 24, 21);
+            border_color = TechTheme::kBorderAccent;
+            accent_color = TechTheme::kAccentBright;
+            headline = L"✅ Android 裝置與虛擬擷取卡皆已就緒 — 確認音訊與畫質後點擊開始擷取";
         } else {
-            bg_color = RGB(238, 248, 242);
-            accent_color = RGB(20, 132, 76);
-            headline = L"🔌 TJCap for Android 已就緒 — 插上已開「USB 偵錯」的手機/平板自動辨識速率";
+            border_color = TechTheme::kBorderSubtle;
+            accent_color = TechTheme::kAccentBright;
+            headline = L"🔌 TJCap for Android 待機中 — 插上 USB-C 手機／平板自動辨識傳輸速率";
         }
 
-        RECT local_rc{0, 0, w, h};
-        HBRUSH bg_brush = CreateSolidBrush(bg_color);
-        FillRect(mem_dc, &local_rc, bg_brush);
-        DeleteObject(bg_brush);
+        TechTheme::DrawRoundedBoxGdi(mem_dc, local_rc, Scale(8, dpi), card_fill, border_color);
 
-        UINT dpi = GetSystemDpiSafe(hwnd_);
-        RECT stripe{0, 0, Scale(6, dpi), h};
+        RECT stripe{Scale(1, dpi), Scale(10, dpi), Scale(5, dpi), h - Scale(10, dpi)};
         HBRUSH acc_brush = CreateSolidBrush(accent_color);
         FillRect(mem_dc, &stripe, acc_brush);
-        FrameRect(mem_dc, &local_rc, acc_brush);
         DeleteObject(acc_brush);
 
-        int icon_sz = Scale(64, dpi);
-        int right_limit = icon_banner_ ? (w - icon_sz - Scale(26, dpi)) : (w - Scale(12, dpi));
+        int icon_sz = Scale(56, dpi);
+        int right_limit = icon_banner_ ? (w - icon_sz - Scale(28, dpi)) : (w - Scale(14, dpi));
         if (icon_banner_) {
             DrawIconEx(
                 mem_dc,
@@ -2908,28 +3670,28 @@ private:
         SetBkMode(mem_dc, TRANSPARENT);
         HGDIOBJ old_font = SelectObject(mem_dc, font_title_);
         SetTextColor(mem_dc, accent_color);
-        RECT title_rc{Scale(18, dpi), Scale(12, dpi), right_limit, Scale(42, dpi)};
+        RECT title_rc{Scale(18, dpi), Scale(10, dpi), right_limit, Scale(39, dpi)};
         DrawTextW(mem_dc, headline.c_str(), -1, &title_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         SelectObject(mem_dc, font_normal_);
-        SetTextColor(mem_dc, RGB(32, 46, 38));
+        SetTextColor(mem_dc, TechTheme::kTextSecondary);
 
         std::wstring dshow_txt;
         if (health_.dshow == DshowRegState::Ready) {
-            dshow_txt = L"• DirectShow 虛擬擷取卡 (TJCap for Android)：✅ 已安裝";
+            dshow_txt = L"• DirectShow 虛擬擷取卡 (Video / Audio)：✅ 已就緒";
         } else if (health_.dshow == DshowRegState::PathMismatch) {
-            dshow_txt = L"• DirectShow 虛擬擷取卡 (TJCap for Android)：⚠️ 資料夾已移動（點一鍵啟動自動更新）";
+            dshow_txt = L"• DirectShow 虛擬擷取卡：⚠️ 資料夾已移動（點一鍵啟動自動更新註冊）";
         } else {
-            dshow_txt = L"• DirectShow 虛擬擷取卡 (TJCap for Android)：⏳ 尚未註冊（點一鍵啟動自動完成）";
+            dshow_txt = L"• DirectShow 虛擬擷取卡：⏳ 尚未註冊（點一鍵啟動自動完成）";
         }
 
         std::wstring usb_drv_txt = (health_.adb_runtime_ok && health_.server_jar_ok)
-                                       ? L"• 免裝手機 App 直連引擎 (WinUSB ADB + H.264)：✅ 內建就緒"
-                                       : L"• 免裝手機 App 直連引擎：❌ 缺少 runtime 檔案";
+                                       ? L"• 核心擷取引擎 (WinUSB ADB + D3D11VA H.264)：✅ 內建完整"
+                                       : L"• 核心擷取引擎：❌ 缺少 runtime 檔案";
         if (cached_update_.update_available) {
-            usb_drv_txt += L"   ｜   🎉 發現新版 " + Utf8ToWide(cached_update_.latest.tag_name) + L" 可一鍵升級！";
+            usb_drv_txt += L"   ｜   🎉 發現新版 " + Utf8ToWide(cached_update_.latest.tag_name) + L" 可升級";
         } else {
-            usb_drv_txt += L"   ｜   目前版本：v" ANDROID_VCAM_VER_DISPLAY_WSTR;
+            usb_drv_txt += L"   ｜   版本 v" ANDROID_VCAM_VER_DISPLAY_WSTR;
         }
 
         std::wstring speed_badge = FormatUsbSpeedBadgeWide(detected_usb_speed_);
@@ -2957,13 +3719,13 @@ private:
                             L") — 請點「安裝／修復驅動」後重開機，或改插主機板後方 USB 孔";
                 break;
             case AndroidUsbState::Unplugged:
-                phone_txt = L"• Android USB-C：🔌 尚未插入 USB-C（插入後自動辨識 USB 3.x / 2.0 速率並更新可選上限）";
+                phone_txt = L"• Android USB-C：🔌 尚未插入 USB-C（插入後自動辨識 USB 3.x / 2.0 速率並解鎖畫質上限）";
                 break;
         }
 
-        RECT line1{Scale(20, dpi), Scale(46, dpi), right_limit, Scale(68, dpi)};
-        RECT line2{Scale(20, dpi), Scale(70, dpi), right_limit, Scale(92, dpi)};
-        RECT line3{Scale(20, dpi), Scale(94, dpi), right_limit, Scale(116, dpi)};
+        RECT line1{Scale(18, dpi), Scale(43, dpi), right_limit, Scale(65, dpi)};
+        RECT line2{Scale(18, dpi), Scale(66, dpi), right_limit, Scale(88, dpi)};
+        RECT line3{Scale(18, dpi), Scale(89, dpi), right_limit, Scale(111, dpi)};
         DrawTextW(mem_dc, dshow_txt.c_str(), -1, &line1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DrawTextW(mem_dc, usb_drv_txt.c_str(), -1, &line2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DrawTextW(mem_dc, phone_txt.c_str(), -1, &line3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -3071,9 +3833,11 @@ private:
         if (btn_diagnostics_) {
             if (recent_faults_.empty()) {
                 SetWindowTextW(btn_diagnostics_, L"🩺 診斷報錯");
+                TechTheme::SetTechButtonKind(btn_diagnostics_, TechTheme::TechBtnKind::Secondary);
             } else {
                 std::wstring lbl = L"⚠️ 診斷報錯 (" + std::to_wstring(recent_faults_.size()) + L")";
                 SetWindowTextW(btn_diagnostics_, lbl.c_str());
+                TechTheme::SetTechButtonKind(btn_diagnostics_, TechTheme::TechBtnKind::WarningAlert);
             }
         }
         if (hwnd_) {
@@ -3228,6 +3992,9 @@ private:
             cmd += L" --res native --max-dim 2560";
         }
 
+        LRESULT phone_aud_idx = mock_mode ? 0 : SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0);
+        std::wstring audio_summary_tag = L"僅電腦／OBS 發聲（手機自動靜音）";
+
         if (mock_mode) {
             cmd += L" --mock";
         } else {
@@ -3247,18 +4014,36 @@ private:
             } else {
                 cmd += L" --fps 60 --orient lock";
             }
+            if (phone_aud_idx == 1) {
+                cmd += L" --phone-audio-dup";
+                audio_summary_tag = L"手機與電腦同步發聲";
+            } else if (phone_aud_idx == 2) {
+                cmd += L" --no-device-audio";
+                audio_summary_tag = L"純畫面投影（不擷取手機音訊）";
+            } else {
+                cmd += L" --mute-phone-audio";
+                audio_summary_tag = L"僅電腦／OBS 發聲（手機自動靜音）";
+                if (conn_idx == 1) {
+                    AppendLogLine(
+                        L"[音訊提示] AOA 免偵錯模式受系統限制無法自動將手機喇叭靜音；若需「僅電腦發聲、手機自動靜音」，建議使用預設「⚡ 免裝手機 App 直連 (ADB)」模式。");
+                }
+            }
             if (SendMessageW(chk_hw_decode_, BM_GETCHECK, 0, 0) != BST_CHECKED) {
                 cmd += L" --sw-decode";
             }
         }
 
-        LRESULT aud_idx = SendMessageW(combo_audio_, CB_GETCURSEL, 0, 0);
-        if (aud_idx >= 0 && static_cast<size_t>(aud_idx) < audio_endpoint_matches_.size()) {
-            const std::wstring& choice = audio_endpoint_matches_[static_cast<size_t>(aud_idx)];
-            if (choice == L"__NONE__") {
-                cmd += L" --no-audio-route";
-            } else if (choice != L"__AUTO__") {
-                cmd += L" --audio-out \"" + choice + L"\"";
+        if (phone_aud_idx == 2) {
+            cmd += L" --no-audio-route";
+        } else {
+            LRESULT aud_idx = SendMessageW(combo_audio_, CB_GETCURSEL, 0, 0);
+            if (aud_idx >= 0 && static_cast<size_t>(aud_idx) < audio_endpoint_matches_.size()) {
+                const std::wstring& choice = audio_endpoint_matches_[static_cast<size_t>(aud_idx)];
+                if (choice == L"__NONE__") {
+                    cmd += L" --no-audio-route";
+                } else if (choice != L"__AUTO__") {
+                    cmd += L" --audio-out \"" + choice + L"\"";
+                }
             }
         }
 
@@ -3316,8 +4101,10 @@ private:
         RefreshHealthAndUi(false);
         TickTelemetryDashboard(true);
 
-        AppendLogLine(mock_mode ? L"=== 已啟動 TJCap 免手機自測模式（彩條 + 48kHz 測試音） ==="
-                                : (L"=== 已啟動 TJCap 有線投影｜本次鎖定選項：" + chosen_res_label + L" ==="));
+        AppendLogLine(
+            mock_mode
+                ? L"=== 已啟動 TJCap 免手機自測模式（彩條 + 48kHz 測試音） ==="
+                : (L"=== 已啟動 TJCap 有線投影｜畫質：" + chosen_res_label + L"｜音訊：" + audio_summary_tag + L" ==="));
 
         if (log_reader_thread_.joinable()) {
             log_reader_thread_.join();
@@ -3419,27 +4206,24 @@ private:
 
     void ShowAndCopyObsGuide() {
         const wchar_t* guide =
-            L"【備援方案：🛡️ 免開 USB 偵錯模式（TJCap Companion APK + USB AOA）】\r\n"
-            L"• 適用情境：禁止開啟「開發者選項／USB 偵錯」的手遊或公司設備！\r\n"
-            L"• 步驟：點擊主視窗「📲 取得 APK」將 TJCap-Companion-v1.0.0.apk 傳到手機安裝 ➔ 連線模式選「🛡️ 免開 USB 偵錯備援 (AOA)」點啟動 ➔ 手機自動喚醒 App 後點「開始錄製」即可！\r\n\r\n"
-            L"【預設推薦：⚡ 免裝手機 App 直連（「USB 偵錯」一次性設定）】\r\n"
+            L"【一、手機與電腦雙端出聲控制（全新設定）】\r\n"
+            L"• 🔇 僅電腦／OBS 發聲（預設）：串流期間手機內建喇叭自動靜音，聲音 100% 由電腦耳機／喇叭與 OBS 播放，開 Discord/語音不串音！\r\n"
+            L"• 🔊 手機與電腦同步發聲：適合 Android 13+（如三星 S24 Ultra）想讓手機喇叭與電腦同時播放聲音時選用。\r\n"
+            L"• 🎧 電腦端音訊監聽裝置：預設跟隨 Windows 耳機／喇叭播放；若只想讓 OBS 收音而不在電腦喇叭播放，可切換為「僅輸出至 OBS」。\r\n\r\n"
+            L"【二、預設推薦：⚡ 免裝手機 App 直連（「USB 偵錯」一次性設定）】\r\n"
             L"1. 開啟手機「設定 ➔ 關於手機」（小米為「我的裝置」，三星為「關於手機 ➔ 軟體資訊」）\r\n"
             L"2. 連續點擊 7 下「版本號碼」（小米為「OS 版本」）直到提示「已成為開發人員」\r\n"
-            L"3. 返回「設定 ➔ 系統（或更多設定）➔ 開發者選項」，開啟「USB 偵錯」！\r\n"
-            L"   • OPPO / Realme / OnePlus：建議一併關閉開發者選項底部的「權限監控」\r\n"
-            L"   • 小米 / Redmi / POCO：僅需開一般「USB 偵錯」，免插卡、免開安全設定！\r\n"
-            L"4. 插上 USB-C 傳輸線，在手機彈出的視窗勾選「一律允許」並點「允許」！\r\n\r\n"
-            L"【二、OBS Studio / Discord / Zoom 滿版自適應設定步驟】\r\n"
-            L"1. 先在本程式點擊「🚀 智慧一鍵啟動」\r\n"
-            L"   💡 若只想把電腦當外接大螢幕，直接點右下角「🖥 獨立大視窗」（F11 無邊框全螢幕、F12 原畫質截圖），免開 OBS！\r\n"
-            L"2. 開啟 OBS Studio ➔ 新增「視訊擷取裝置」➔ 選擇：TJCap for Android (Video)\r\n"
-            L"3.「解析度/FPS 類型」保持「裝置預設值」：OBS 自動抓滿版原生比例、零黑邊！\r\n"
-            L"4. 往下捲動勾選「使用自訂音訊裝置」➔ 選擇：TJCap for Android (Audio)（支援 Android 11+ 原生系統內錄立體聲！）\r\n\r\n"
+            L"3. 返回「設定 ➔ 開發者選項」，開啟「USB 偵錯」（OPPO/Realme 建議關閉底部「權限監控」；小米免開安全設定）\r\n"
+            L"4. 插上 USB-C 傳輸線，在手機彈窗勾選「一律允許」並點「允許」！\r\n\r\n"
+            L"【三、OBS Studio / 外接大螢幕設定步驟】\r\n"
+            L"1. 先在本程式點擊「🚀 智慧一鍵啟動」（或點右下「🖥 獨立大視窗」按 F11 直接全螢幕遊玩，免開 OBS！）\r\n"
+            L"2. OBS 新增「視訊擷取裝置」➔ 選擇：TJCap for Android (Video)（「解析度/FPS 類型」保持「裝置預設值」即自動滿版零黑邊）\r\n"
+            L"3. 往下捲動勾選「使用自訂音訊裝置」➔ 選擇：TJCap for Android (Audio)\r\n\r\n"
             L"（裝置名稱已複製到剪貼簿：TJCap for Android (Video)）";
 
         CopyWideTextToClipboard(hwnd_, L"TJCap for Android (Video)");
-        AppendLogLine(L"[教學] 已將 'TJCap for Android (Video)' 複製到剪貼簿，並顯示 USB 偵錯與 OBS 設定教學。");
-        MessageBoxW(hwnd_, guide, L"TJCap for Android — USB 偵錯與 OBS 直播教學", MB_ICONINFORMATION | MB_OK);
+        AppendLogLine(L"[教學] 已將 'TJCap for Android (Video)' 複製到剪貼簿，並顯示雙端音訊、USB 偵錯與 OBS 設定教學。");
+        MessageBoxW(hwnd_, guide, L"TJCap for Android — 雙端音訊與 OBS 直播教學", MB_ICONINFORMATION | MB_OK);
     }
 
     void OpenUpdateDialog(const UpdateCheckResult& info) {
@@ -3511,6 +4295,9 @@ private:
                                            ? (L"⬆️ 升級 " + Utf8ToWide(cached_update_.latest.tag_name))
                                            : L"🔄 檢查更新";
             SetWindowTextW(btn_update_, restore_lbl.c_str());
+            TechTheme::SetTechButtonKind(
+                btn_update_,
+                cached_update_.update_available ? TechTheme::TechBtnKind::AccentOutline : TechTheme::TechBtnKind::Secondary);
 
             if (manual_trigger) {
                 std::wstring werr = Utf8ToWide(res.error_message);
@@ -3534,6 +4321,7 @@ private:
         cached_update_ = res;
         if (!res.update_available) {
             SetWindowTextW(btn_update_, L"🔄 檢查更新");
+            TechTheme::SetTechButtonKind(btn_update_, TechTheme::TechBtnKind::Secondary);
             InvalidateRect(hwnd_, &banner_rect_, FALSE);
             AppendLogLine(
                 L"[更新檢查] 目前已是最新版本 (v" ANDROID_VCAM_VER_DISPLAY_WSTR L"，GitHub 最新發布：" +
@@ -3556,6 +4344,7 @@ private:
 
         std::wstring up_lbl = L"⬆️ 升級 " + Utf8ToWide(res.latest.tag_name);
         SetWindowTextW(btn_update_, up_lbl.c_str());
+        TechTheme::SetTechButtonKind(btn_update_, TechTheme::TechBtnKind::AccentOutline);
         InvalidateRect(hwnd_, &banner_rect_, FALSE);
         AppendLogLine(
             L"[發現新版本] 🎉 GitHub 已發布 TJCap for Android " + Utf8ToWide(res.latest.tag_name) +
@@ -3687,7 +4476,7 @@ private:
         HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
 
         RECT local_rc{0, 0, w, h};
-        HBRUSH bg_br = CreateSolidBrush(RGB(12, 22, 17));
+        HBRUSH bg_br = CreateSolidBrush(TechTheme::kBgCardAlt);
         FillRect(mem_dc, &local_rc, bg_br);
         DeleteObject(bg_br);
 
@@ -3698,7 +4487,7 @@ private:
         const bool streaming = s.active && !s.waiting_first_frame;
         const int card_w = w / 4;
         const int pad_x = Scale(11, dpi);
-        const int accent_h = std::max(2, Scale(3, dpi));
+        const int accent_h = std::max(2, Scale(2, dpi));
 
         auto draw_card_frame = [&](int idx, COLORREF accent) {
             int x0 = idx * card_w;
@@ -3709,18 +4498,18 @@ private:
             DeleteObject(acc_br);
             if (idx > 0) {
                 RECT div_rc{x0, Scale(8, dpi), x0 + 1, h - Scale(8, dpi)};
-                HBRUSH div_br = CreateSolidBrush(RGB(28, 52, 40));
+                HBRUSH div_br = CreateSolidBrush(RGB(28, 41, 53));
                 FillRect(mem_dc, &div_rc, div_br);
                 DeleteObject(div_br);
             }
         };
 
         // --- Card 0: Real-time FPS + Sparkline ---
-        COLORREF fps_col = RGB(100, 116, 139);
+        COLORREF fps_col = TechTheme::kTextMuted;
         std::wstring fps_val = L"--.- fps";
         std::wstring fps_sub = L"目標 60fps 低抖動輸出";
         if (s.waiting_first_frame) {
-            fps_col = RGB(251, 191, 36);
+            fps_col = TechTheme::kWarnAmber;
             fps_val = L"等待中...";
             fps_sub = L"等待手機傳送首張影格";
         } else if (streaming) {
@@ -3730,11 +4519,11 @@ private:
             if (s.grade == StreamHealthGrade::StaticVfr) {
                 fps_col = RGB(45, 212, 191);
             } else if (s.fps >= 45.0) {
-                fps_col = RGB(74, 222, 128);
+                fps_col = TechTheme::kAccentBright;
             } else if (s.fps >= 22.0) {
-                fps_col = RGB(251, 191, 36);
+                fps_col = TechTheme::kWarnAmber;
             } else {
-                fps_col = RGB(248, 113, 113);
+                fps_col = TechTheme::kFaultRose;
             }
             wchar_t sbuf[80] = {0};
             std::swprintf(
@@ -3745,11 +4534,11 @@ private:
                 s.dropped_frames);
             fps_sub = sbuf;
         }
-        draw_card_frame(0, streaming ? fps_col : RGB(51, 65, 85));
+        draw_card_frame(0, streaming ? fps_col : TechTheme::kBorderSubtle);
         {
             int x0 = 0, x1 = card_w;
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(148, 163, 184));
+            SetTextColor(mem_dc, TechTheme::kTextSecondary);
             RECT hdr_rc{x0 + pad_x, Scale(6, dpi), x1 - Scale(64, dpi), Scale(23, dpi)};
             DrawTextW(mem_dc, L"🎞 即時幀率", -1, &hdr_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -3762,13 +4551,13 @@ private:
             DrawTextW(mem_dc, fps_val.c_str(), -1, &val_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(130, 145, 168));
+            SetTextColor(mem_dc, TechTheme::kTextMuted);
             RECT sub_rc{x0 + pad_x, Scale(50, dpi), x1 - Scale(6, dpi), h - Scale(3, dpi)};
             DrawTextW(mem_dc, fps_sub.c_str(), -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
         // --- Card 1: Real-time Bitrate Mbps + Sparkline ---
-        COLORREF mbps_col = streaming ? RGB(52, 211, 153) : RGB(100, 116, 139);
+        COLORREF mbps_col = streaming ? TechTheme::kAccentBright : TechTheme::kTextMuted;
         std::wstring mbps_val = L"--.- Mbps";
         std::wstring mbps_sub = L"USB 動態高畫質 H.264";
         if (s.waiting_first_frame) {
@@ -3783,17 +4572,17 @@ private:
             std::swprintf(sbuf, 96, L"峰值 %.1fM ｜ 累計 %ls", s.peak_bitrate_mbps, tot_str.c_str());
             mbps_sub = sbuf;
         }
-        draw_card_frame(1, streaming ? mbps_col : RGB(51, 65, 85));
+        draw_card_frame(1, streaming ? mbps_col : TechTheme::kBorderSubtle);
         {
             int x0 = card_w, x1 = card_w * 2;
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(148, 163, 184));
+            SetTextColor(mem_dc, TechTheme::kTextSecondary);
             RECT hdr_rc{x0 + pad_x, Scale(6, dpi), x1 - Scale(64, dpi), Scale(23, dpi)};
             DrawTextW(mem_dc, L"📡 傳輸碼率", -1, &hdr_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             RECT spk_rc{x1 - Scale(60, dpi), Scale(6, dpi), x1 - Scale(8, dpi), Scale(23, dpi)};
             double spk_max = std::max(12.0, s.peak_bitrate_mbps * 1.15);
-            DrawSparklineGdi(mem_dc, spk_rc, mbps_history_, spk_max, RGB(52, 211, 153));
+            DrawSparklineGdi(mem_dc, spk_rc, mbps_history_, spk_max, TechTheme::kAccentBright);
 
             SelectObject(mem_dc, font_metric_);
             SetTextColor(mem_dc, mbps_col);
@@ -3801,13 +4590,13 @@ private:
             DrawTextW(mem_dc, mbps_val.c_str(), -1, &val_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(130, 145, 168));
+            SetTextColor(mem_dc, TechTheme::kTextMuted);
             RECT sub_rc{x0 + pad_x, Scale(50, dpi), x1 - Scale(6, dpi), h - Scale(3, dpi)};
             DrawTextW(mem_dc, mbps_sub.c_str(), -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
         // --- Card 2: Decode & Pipeline Latency (ms) + Engine Pill ---
-        COLORREF lat_col = RGB(100, 116, 139);
+        COLORREF lat_col = TechTheme::kTextMuted;
         std::wstring lat_val = L"--.- ms";
         std::wstring lat_sub = L"H.264 解碼 + 畫布處理";
         if (streaming) {
@@ -3815,37 +4604,35 @@ private:
             std::swprintf(vbuf, 48, L"%.1f ms", s.pipeline_latency_ms);
             lat_val = vbuf;
             if (s.pipeline_latency_ms <= 6.5) {
-                lat_col = RGB(74, 222, 128);
+                lat_col = TechTheme::kAccentBright;
             } else if (s.pipeline_latency_ms <= 14.0) {
-                lat_col = RGB(251, 191, 36);
+                lat_col = TechTheme::kWarnAmber;
             } else {
-                lat_col = RGB(248, 113, 113);
+                lat_col = TechTheme::kFaultRose;
             }
             int budget_pct = std::clamp(static_cast<int>(s.pipeline_latency_ms * 100.0 / 16.667 + 0.5), 1, 999);
             wchar_t sbuf[96] = {0};
             std::swprintf(sbuf, 96, L"純解碼 %.1fms ｜ 60幀預算 %d%%", s.decode_latency_ms, budget_pct);
             lat_sub = sbuf;
         }
-        draw_card_frame(2, streaming ? lat_col : RGB(51, 65, 85));
+        draw_card_frame(2, streaming ? lat_col : TechTheme::kBorderSubtle);
         {
             int x0 = card_w * 2, x1 = card_w * 3;
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(148, 163, 184));
+            SetTextColor(mem_dc, TechTheme::kTextSecondary);
             RECT hdr_rc{x0 + pad_x, Scale(6, dpi), x1 - Scale(66, dpi), Scale(23, dpi)};
             DrawTextW(mem_dc, L"⚡ 解碼延遲", -1, &hdr_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             if (streaming) {
                 const wchar_t* eng_txt = s.mock_source ? L"自測" : (s.hw_accelerated ? L"D3D11VA" : L"CPU軟解");
                 COLORREF pill_bg = s.mock_source
-                                       ? RGB(14, 58, 78)
-                                       : (s.hw_accelerated ? RGB(14, 68, 44) : RGB(84, 52, 12));
+                                       ? RGB(14, 48, 68)
+                                       : (s.hw_accelerated ? RGB(14, 58, 42) : RGB(68, 44, 14));
                 COLORREF pill_fg = s.mock_source
                                        ? RGB(125, 211, 252)
-                                       : (s.hw_accelerated ? RGB(110, 231, 183) : RGB(253, 211, 77));
+                                       : (s.hw_accelerated ? TechTheme::kAccentBright : RGB(253, 211, 77));
                 RECT pill_rc{x1 - Scale(64, dpi), Scale(6, dpi), x1 - Scale(8, dpi), Scale(23, dpi)};
-                HBRUSH pb = CreateSolidBrush(pill_bg);
-                FillRect(mem_dc, &pill_rc, pb);
-                DeleteObject(pb);
+                TechTheme::DrawRoundedBoxGdi(mem_dc, pill_rc, Scale(3, dpi), pill_bg, pill_bg);
                 SetTextColor(mem_dc, pill_fg);
                 DrawTextW(mem_dc, eng_txt, -1, &pill_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
@@ -3856,18 +4643,18 @@ private:
             DrawTextW(mem_dc, lat_val.c_str(), -1, &val_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(130, 145, 168));
+            SetTextColor(mem_dc, TechTheme::kTextMuted);
             RECT sub_rc{x0 + pad_x, Scale(50, dpi), x1 - Scale(6, dpi), h - Scale(3, dpi)};
             DrawTextW(mem_dc, lat_sub.c_str(), -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
         // --- Card 3: Overall Stream Health Grade, Fault Alert & Click-to-Diagnose ---
-        COLORREF grd_col = RGB(148, 163, 184);
+        COLORREF grd_col = TechTheme::kTextSecondary;
         std::wstring grd_val = L"⚪ 待機未啟動";
         std::wstring grd_sub = L"點擊開啟 8 項環境自檢與報錯";
         switch (s.grade) {
             case StreamHealthGrade::Excellent:
-                grd_col = RGB(74, 222, 128);
+                grd_col = TechTheme::kAccentBright;
                 grd_val = s.mock_source ? L"🟢 極佳 (自測)" : L"🟢 極佳 · 低延遲";
                 break;
             case StreamHealthGrade::StaticVfr:
@@ -3875,13 +4662,13 @@ private:
                 grd_val = L"🔵 靜態省電 VFR";
                 break;
             case StreamHealthGrade::Warning:
-                grd_col = RGB(251, 191, 36);
+                grd_col = TechTheme::kWarnAmber;
                 grd_val = (s.pipeline_latency_ms > 14.0 || s.decode_latency_ms > 12.0)
                               ? L"🟡 解碼負載偏高"
                               : L"🟡 幀率/頻寬受限";
                 break;
             case StreamHealthGrade::WaitingStream:
-                grd_col = RGB(251, 191, 36);
+                grd_col = TechTheme::kWarnAmber;
                 grd_val = L"⏳ 等待手機訊號";
                 grd_sub = L"請解鎖手機並點信任電腦";
                 break;
@@ -3893,7 +4680,7 @@ private:
             if (s.grade == StreamHealthGrade::StaticVfr) {
                 grd_sub = L"畫面靜止自動降頻 (滑動即60幀)";
             } else if (s.grade == StreamHealthGrade::Warning && !s.hw_accelerated) {
-                grd_sub = L"建議勾選開啟 D3D11VA 硬解";
+                grd_sub = L"建議開啟 D3D11VA 硬解";
             } else {
                 wchar_t sbuf[96] = {0};
                 std::swprintf(
@@ -3919,19 +4706,19 @@ private:
                 highlight_fault_on_card = true;
                 const auto& fspec = LookupDiagSpec(latest_f.code);
                 grd_col = (latest_f.severity >= DiagSeverity::Error)
-                              ? RGB(248, 113, 113)
-                              : RGB(251, 191, 36);
+                              ? TechTheme::kFaultRose
+                              : TechTheme::kWarnAmber;
                 grd_val = ((latest_f.severity >= DiagSeverity::Error) ? L"❌ 錯誤 " : L"⚠️ 異常 ") +
                           Utf8ToWide(fspec.code_str);
                 grd_sub = L"點擊開啟診斷中心查看解法";
             }
         }
 
-        draw_card_frame(3, (s.active || highlight_fault_on_card) ? grd_col : RGB(51, 65, 85));
+        draw_card_frame(3, (s.active || highlight_fault_on_card) ? grd_col : TechTheme::kBorderSubtle);
         {
             int x0 = card_w * 3, x1 = w;
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(148, 163, 184));
+            SetTextColor(mem_dc, TechTheme::kTextSecondary);
             RECT hdr_rc{x0 + pad_x, Scale(6, dpi), x1 - pad_x, Scale(23, dpi)};
             DrawTextW(mem_dc, L"🩺 健康度診斷 (點擊自檢)", -1, &hdr_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -3941,14 +4728,12 @@ private:
             DrawTextW(mem_dc, grd_val.c_str(), -1, &val_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             SelectObject(mem_dc, font_small_);
-            SetTextColor(mem_dc, RGB(130, 145, 168));
+            SetTextColor(mem_dc, TechTheme::kTextMuted);
             RECT sub_rc{x0 + pad_x, Scale(50, dpi), x1 - Scale(6, dpi), h - Scale(3, dpi)};
             DrawTextW(mem_dc, grd_sub.c_str(), -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
-        HBRUSH border_br = CreateSolidBrush(RGB(36, 68, 52));
-        FrameRect(mem_dc, &local_rc, border_br);
-        DeleteObject(border_br);
+        TechTheme::DrawFrame1PxGdi(mem_dc, local_rc, TechTheme::kBorderSubtle);
 
         SelectObject(mem_dc, old_font);
         BitBlt(dst_hdc, telemetry_rect_.left, telemetry_rect_.top, w, h, mem_dc, 0, 0, SRCCOPY);
@@ -4081,14 +4866,80 @@ private:
                 BuildControls();
                 return 0;
 
+            case WM_ERASEBKGND: {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                RECT rc{};
+                GetClientRect(hwnd_, &rc);
+                FillRect(hdc, &rc, TechTheme::BrushCanvas());
+                return 1;
+            }
+
             case WM_PAINT: {
                 PAINTSTRUCT ps{};
                 HDC hdc = BeginPaint(hwnd_, &ps);
+                PaintSectionCards(hdc);
                 PaintStatusBanner(hdc);
                 PaintTelemetryDashboard(hdc);
                 PaintInlinePreview(hdc);
                 EndPaint(hwnd_, &ps);
                 return 0;
+            }
+
+            case WM_MEASUREITEM: {
+                auto* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+                if (mis && mis->CtlType == ODT_COMBOBOX) {
+                    UINT dpi = GetSystemDpiSafe(hwnd_);
+                    mis->itemHeight = static_cast<UINT>(
+                        mis->itemID == static_cast<UINT>(-1) ? Scale(20, dpi) : Scale(26, dpi));
+                    return TRUE;
+                }
+                break;
+            }
+
+            case WM_DRAWITEM: {
+                auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+                if (dis) {
+                    UINT dpi = GetSystemDpiSafe(hwnd_);
+                    if (dis->CtlType == ODT_BUTTON) {
+                        TechTheme::DrawTechButtonItem(dis, dpi);
+                        return TRUE;
+                    }
+                    if (dis->CtlType == ODT_COMBOBOX) {
+                        TechTheme::DrawTechComboItem(dis, font_normal_, dpi);
+                        return TRUE;
+                    }
+                }
+                break;
+            }
+
+            case WM_CTLCOLORLISTBOX: {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetBkMode(hdc, OPAQUE);
+                SetBkColor(hdc, TechTheme::kBgDropdown);
+                SetTextColor(hdc, TechTheme::kTextPrimary);
+                return reinterpret_cast<LRESULT>(TechTheme::BrushDropdown());
+            }
+
+            case WM_CTLCOLOREDIT:
+            case WM_CTLCOLORSTATIC: {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                HWND ctrl = reinterpret_cast<HWND>(lParam);
+                if (ctrl == edit_log_) {
+                    SetBkMode(hdc, OPAQUE);
+                    SetBkColor(hdc, TechTheme::kBgConsole);
+                    SetTextColor(hdc, TechTheme::kTextPrimary);
+                    return reinterpret_cast<LRESULT>(TechTheme::BrushConsole());
+                }
+                if (ctrl == lbl_log_) {
+                    SetBkMode(hdc, OPAQUE);
+                    SetBkColor(hdc, TechTheme::kBgCanvas);
+                    SetTextColor(hdc, TechTheme::kAccentBright);
+                    return reinterpret_cast<LRESULT>(TechTheme::BrushCanvas());
+                }
+                SetBkMode(hdc, OPAQUE);
+                SetBkColor(hdc, TechTheme::kBgCard);
+                SetTextColor(hdc, TechTheme::kTextSecondary);
+                return reinterpret_cast<LRESULT>(TechTheme::BrushCard());
             }
 
             case WM_SETCURSOR: {
@@ -4119,16 +4970,6 @@ private:
                 if (PtInRect(&preview_rect_, pt) && live_monitor_) {
                     live_monitor_->ShowOrActivate(GetSystemDpiSafe(hwnd_));
                     return 0;
-                }
-                break;
-            }
-
-            case WM_CTLCOLORSTATIC: {
-                HDC hdc = reinterpret_cast<HDC>(wParam);
-                HWND ctrl = reinterpret_cast<HWND>(lParam);
-                if (ctrl != edit_log_) {
-                    SetBkMode(hdc, TRANSPARENT);
-                    return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
                 }
                 break;
             }
@@ -4165,9 +5006,24 @@ private:
             case WM_COMMAND: {
                 int id = LOWORD(wParam);
                 int code = HIWORD(wParam);
-                if (code == CBN_SELCHANGE && id == kIdComboResMode) {
-                    user_manually_picked_res_ = true;
-                    return 0;
+                if (code == CBN_CLOSEUP || code == CBN_SELCHANGE) {
+                    HWND ctrl_hwnd = reinterpret_cast<HWND>(lParam);
+                    if (ctrl_hwnd) {
+                        InvalidateRect(ctrl_hwnd, nullptr, FALSE);
+                    }
+                }
+                if (code == CBN_SELCHANGE) {
+                    if (id == kIdComboResMode) {
+                        user_manually_picked_res_ = true;
+                        return 0;
+                    }
+                    if (id == kIdComboPhoneAudio) {
+                        if (!host_running_.load(std::memory_order_acquire)) {
+                            bool dev_aud_on = (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 2);
+                            EnableWindow(combo_audio_, dev_aud_on ? TRUE : FALSE);
+                        }
+                        return 0;
+                    }
                 }
                 if (code == BN_CLICKED) {
                     if (id == kIdChkInlinePreview) {
@@ -4357,15 +5213,20 @@ private:
     HICON icon_banner_ = nullptr;
 
     RECT banner_rect_{};
+    RECT pref_card_rect_{};
+    RECT action_card_rect_{};
     RECT telemetry_rect_{};
+    RECT log_frame_rect_{};
     RECT preview_rect_{};
     HWND combo_conn_mode_ = nullptr;
     HWND btn_open_apk_ = nullptr;
     HWND combo_res_mode_ = nullptr;
     HWND combo_status_bar_ = nullptr;
+    HWND combo_phone_audio_ = nullptr;
     HWND combo_audio_ = nullptr;
     HWND chk_hw_decode_ = nullptr;
     HWND chk_inline_preview_ = nullptr;
+    HWND lbl_log_ = nullptr;
     HWND btn_smart_start_ = nullptr;
     HWND btn_mock_ = nullptr;
     HWND btn_repair_ = nullptr;

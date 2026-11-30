@@ -54,7 +54,7 @@ jobs:
             Copy-Item "companion\*" "release-msvc-win64\companion\"
           }
 
-          # Create clean Portable App ZIP (TJCap-for-Android-Portable-v1.0.2.zip)
+          # Create clean Portable App ZIP (TJCap-for-Android-Portable-v1.0.3.zip)
           New-Item -ItemType Directory -Force -Path "build-installer\TJCap-for-Android" | Out-Null
           Copy-Item "release-msvc-win64\TJCap for Android.exe" "build-installer\TJCap-for-Android\"
           Copy-Item "release-msvc-win64\android_vcam_gui.exe" "build-installer\TJCap-for-Android\"
@@ -69,7 +69,7 @@ jobs:
           Copy-Item -Recurse "release-msvc-win64\runtime" "build-installer\TJCap-for-Android\runtime"
           Copy-Item -Recurse "release-msvc-win64\drivers" "build-installer\TJCap-for-Android\drivers"
           Copy-Item -Recurse "release-msvc-win64\companion" "build-installer\TJCap-for-Android\companion"
-          Compress-Archive -Path "build-installer\TJCap-for-Android" -DestinationPath "build-installer\TJCap-for-Android-Portable-v1.0.2.zip" -Force
+          Compress-Archive -Path "build-installer\TJCap-for-Android" -DestinationPath "build-installer\TJCap-for-Android-Portable-v1.0.3.zip" -Force
 
       - name: Build Windows App Setup.exe via Inno Setup 6
         shell: pwsh
@@ -90,53 +90,54 @@ jobs:
           name: tjcap-for-android-app-packages
           path: |
             release-msvc-win64/
-            build-installer/TJCap-for-Android-Setup-v1.0.2.exe
-            build-installer/TJCap-for-Android-Portable-v1.0.2.zip
+            build-installer/TJCap-for-Android-Setup-v1.0.3.exe
+            build-installer/TJCap-for-Android-Portable-v1.0.3.zip
             companion/TJCap-Companion-v1.0.0.apk
 
-      - name: Publish TJCap for Android Setup.exe, Portable.zip & Companion.apk to GitHub Release v1.0.2
+      - name: Publish TJCap for Android Setup.exe, Portable.zip & Companion.apk to GitHub Release v1.0.3
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $notes = @"
-          ## 🟢 TJCap for Android v1.0.2 — 免實體擷取卡 × 免 Root 雙模 USB-C 2K+ 60/120fps 虛擬擷取卡 App
+          ## 🟢 TJCap for Android v1.0.3 — 深色簡約科技質感 UI × 手機／電腦雙端出聲自由控制
 
-          ### 🛡️ v1.0.2 重要穩定性與 USB 相容性修復
-          - **🔧 移除預設自動注入 `libusb0` 核心過濾層（零核心驅動風險）**：安裝與「🔧 一鍵修復驅動」不再主動寫入 `UpperFilters = libusb0` 或強制熱重啟 USB 節點，徹底杜絕主機板內建藍牙/Wi-Fi（MediaTek / Qualcomm）、螢幕 USB Hub、無線鍵鼠接收器或手機熱插拔時觸發整個 USB 控制器死機。
-          - **🧹 自動靜默清除舊版殘留過濾層**：安裝 `v1.0.2` 或點擊「🔧 安裝／修復驅動」時，自動掃描系統所有 USB 節點（含已拔除裝置）移除舊版殘留的 `libusb0` 過濾層，並提示重新開機一次即可完全恢復穩定熱插拔。
-          - **⚡ 熱插拔防抖與唯讀 Hub 查詢保護**：新增 `WM_DEVICECHANGE` 700ms 穩定防抖、USB Hub 唯讀查詢與 `TJCAP-E205` 硬體連接埠／過電流異常自檢提示；AOA 過濾層改為嚴格手機驗證之手動選用參數（`--enable-aoa-filter`）。
+          ### ✨ v1.0.3 重點更新內容
+          - **🔇 手機與電腦發聲模式自由切換（解決 Android 13+ / 三星 S24 Ultra 等機型無法僅讓電腦出聲的問題）**：
+            - **預設 `🔇 僅電腦／OBS 發聲（手機自動靜音）`**：ADB 直連模式下自動將手機內建喇叭靜音，100% 聲音由電腦耳機／喇叭與 OBS `TJCap for Android (Audio)` 輸出，戴電腦耳機直播或開語音 VC 完全不串音！
+            - **可選 `🔊 手機與電腦同步發聲`**：Android 13+ 支援手機喇叭與電腦同時播放聲音。
+            - **可選 `🚫 純畫面投影`**：不擷取手機聲音，僅保留手機本機發聲。
+          - **🎨 全新「深色簡約科技質感風」控制台 UI**：
+            - 全視窗導入曜石黑基底 (`#0A0E12`) × 懸浮科技卡片 × 賽博翠綠霓虹強調色 (`#10B981`)，涵蓋原生深色標題列、自繪圓角按鈕、膠囊滑動開關、深色下拉選單、深色捲軸終端機日誌、更新視窗與診斷報錯中心。
 
-          ### ✨ 核心亮點
-          - **⚡ 雙模免 Root USB-C 有線擷取架構**：
-            1. **預設推薦 — 免裝手機 App 直連（USB 偵錯 / ADB 硬體編碼）**：免在手機手動安裝任何 APK，支援 `60 / 120 FPS` 硬體 H.264 編碼與 Android 11+ 全系統原生內錄立體聲（`48kHz PCM`），Android 13+ 手機與電腦同步出聲！
-            2. **備援方案 — 免開 USB 偵錯模式（TJCap Companion APK + USB AOA 配件直連）**：專為禁止開啟「開發者選項／USB 偵錯」的手遊或受管設備設計，透過 `MediaProjection` + `USB Open Accessory (AOA)` 純配件通道高速傳輸！
-          - **🎥 原生 Windows DirectShow 雙路虛擬擷取卡**：自動註冊 **`TJCap for Android (Video)`** 與 **`TJCap for Android (Audio)`**（獨立 CLSID，可與 `JCast for iOS` 並存同時執行！），支援 OBS Studio、Discord、Zoom、Teams 滿版零黑邊擷取。
-          - **📊 翠綠主題控制台 × 四欄式健康度儀表板 × 獨立全螢幕預覽 (`F11`) × 原畫質無損截圖 (`F12`) × 智慧故障診斷報錯中心 (`TJCAP-E101`～`E504`)**。
+          ### 🚀 核心架構亮點
+          - **⚡ 雙模免 Root USB-C 有線擷取**：預設免裝手機 APK 直連（USB 偵錯 `60/120 FPS` H.264 + `48kHz` 全系統內錄），並內附免開 USB 偵錯備援（`TJCap Companion APK` + `USB AOA`）。
+          - **🎥 原生 Windows DirectShow 雙路虛擬擷取卡**：自動註冊 **`TJCap for Android (Video)`** 與 **`TJCap for Android (Audio)`**，支援 OBS Studio、Discord、Zoom、Teams 滿版零黑邊擷取。
+          - **🛡️ 零核心過濾層風險**：內建舊版 `libusb0` 過濾層自動檢測清理、熱插拔防抖與智慧故障診斷報錯中心 (`TJCAP-E101`～`E504`)。
 
           ---
 
           ### 📦 下載檔案說明
-          1. **推薦下載：`TJCap-for-Android-Setup-v1.0.2.exe`（Windows 正式安裝版 App，安裝時自動清理舊版 USB 過濾層）**
-          2. **免安裝選擇：`TJCap-for-Android-Portable-v1.0.2.zip`（Windows 綠色便攜版 App，已內含 Companion APK）**
+          1. **推薦下載：`TJCap-for-Android-Setup-v1.0.3.exe`（Windows 正式安裝版 App）**
+          2. **免安裝選擇：`TJCap-for-Android-Portable-v1.0.3.zip`（Windows 綠色便攜版 App，已內含 Companion APK）**
           3. **手機端選用備援包：`TJCap-Companion-v1.0.0.apk`（僅在選擇「免開 USB 偵錯 AOA 備援模式」時需安裝於手機）**
           "@
-          gh release view v1.0.2 >$null 2>&1
+          gh release view v1.0.3 >$null 2>&1
           if ($LASTEXITCODE -eq 0) {
-            gh release edit v1.0.2 `
-              --title "TJCap for Android v1.0.2 (USB 穩定性重大修復 × 自動清除舊版過濾層 × 免Root雙模虛擬擷取卡)" `
+            gh release edit v1.0.3 `
+              --title "TJCap for Android v1.0.3 (深色簡約科技質感 UI × 僅電腦發聲手機自動靜音 × 雙端音訊自由切換)" `
               --notes $notes
-            gh release upload v1.0.2 `
-              "build-installer\TJCap-for-Android-Setup-v1.0.2.exe" `
-              "build-installer\TJCap-for-Android-Portable-v1.0.2.zip" `
+            gh release upload v1.0.3 `
+              "build-installer\TJCap-for-Android-Setup-v1.0.3.exe" `
+              "build-installer\TJCap-for-Android-Portable-v1.0.3.zip" `
               "companion\TJCap-Companion-v1.0.0.apk" `
               --clobber
           } else {
-            gh release create v1.0.2 `
-              "build-installer\TJCap-for-Android-Setup-v1.0.2.exe" `
-              "build-installer\TJCap-for-Android-Portable-v1.0.2.zip" `
+            gh release create v1.0.3 `
+              "build-installer\TJCap-for-Android-Setup-v1.0.3.exe" `
+              "build-installer\TJCap-for-Android-Portable-v1.0.3.zip" `
               "companion\TJCap-Companion-v1.0.0.apk" `
-              --title "TJCap for Android v1.0.2 (USB 穩定性重大修復 × 自動清除舊版過濾層 × 免Root雙模虛擬擷取卡)" `
+              --title "TJCap for Android v1.0.3 (深色簡約科技質感 UI × 僅電腦發聲手機自動靜音 × 雙端音訊自由切換)" `
               --notes $notes
           }

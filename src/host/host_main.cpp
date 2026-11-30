@@ -74,6 +74,8 @@ struct HostOptions {
     bool mock_mode = false;
     bool lock_orientation = true;
     bool prefer_hw_decode = true;
+    bool enable_device_audio = true;
+    bool phone_audio_dup = false;
     bool enable_audio_route = true;
     bool list_audio_only = false;
     ConnectionMode conn_mode = ConnectionMode::AdbZeroApk;
@@ -102,6 +104,9 @@ void PrintUsage() {
         << "  --bitrate-mbps <mbps>  Explicit H.264 target bitrate in Mbps\n"
         << "  --mock                 Run self-test pipeline (color bars + 48kHz stereo tone)\n"
         << "  --serial <id>          Connect to a specific Android device serial substring\n"
+        << "  --mute-phone-audio     Output audio on PC/OBS only and auto-mute phone speaker (default)\n"
+        << "  --phone-audio-dup      Keep audio playing on both phone speaker and PC/OBS (Android 13+)\n"
+        << "  --no-device-audio      Disable Android audio capture completely (video-only stream)\n"
         << "  --audio-out <name>     Route 48kHz audio via WASAPI to endpoint matching <name>\n"
         << "  --no-audio-route       Disable automatic WASAPI virtual cable audio routing\n"
         << "  --list-audio           List active Windows audio playback endpoints and exit\n"
@@ -155,6 +160,14 @@ bool ParseArgs(int argc, char** argv, HostOptions& opts) {
             if (b >= 2 && b <= 80) opts.explicit_bitrate_mbps = static_cast<uint32_t>(b);
         } else if ((arg == "--serial" || arg == "--udid") && i + 1 < argc) {
             opts.preferred_serial = argv[++i];
+        } else if (arg == "--mute-phone-audio") {
+            opts.enable_device_audio = true;
+            opts.phone_audio_dup = false;
+        } else if (arg == "--phone-audio-dup") {
+            opts.enable_device_audio = true;
+            opts.phone_audio_dup = true;
+        } else if (arg == "--no-device-audio") {
+            opts.enable_device_audio = false;
         } else if (arg == "--audio-out" && i + 1 < argc) {
             opts.audio_out_match = argv[++i];
         } else if (arg == "--no-audio-route") {
@@ -336,7 +349,7 @@ int main(int argc, char** argv) {
     }
 
     WasapiAudioRouter audio_router;
-    if (opts.enable_audio_route) {
+    if (opts.enable_audio_route && (opts.enable_device_audio || opts.mock_mode)) {
         if (audio_router.StartAutoRoute(kDefaultShmName, opts.audio_out_match)) {
             std::cout << "[Audio] Low-latency WASAPI router active -> \""
                       << audio_router.ActiveEndpointName() << "\"\n";
@@ -345,6 +358,8 @@ int main(int argc, char** argv) {
         } else {
             std::cout << "[Audio] DirectShow 'TJCap for Android (Audio)' active (48kHz LPCM).\n";
         }
+    } else if (!opts.enable_device_audio && !opts.mock_mode) {
+        std::cout << "[Audio] Device audio capture disabled (--no-device-audio, video-only mode).\n";
     }
 
     if (opts.mock_mode) {
@@ -424,7 +439,8 @@ int main(int argc, char** argv) {
             acfg.max_fps = opts.max_fps;
             acfg.video_bit_rate = target_bps;
             acfg.lock_initial_orientation = opts.lock_orientation;
-            acfg.enable_audio = true;
+            acfg.enable_audio = opts.enable_device_audio;
+            acfg.duplicate_audio_on_phone = opts.phone_audio_dup;
             connected = adb_session.ConnectAndStart(acfg, dev_info, &conn_err);
         } else {
             UsbAoaSessionConfig ucfg;
@@ -433,7 +449,7 @@ int main(int argc, char** argv) {
             ucfg.max_fps = opts.max_fps;
             ucfg.video_bit_rate = target_bps;
             ucfg.lock_initial_orientation = opts.lock_orientation;
-            ucfg.enable_audio = true;
+            ucfg.enable_audio = opts.enable_device_audio;
             connected = aoa_session.OpenAndNegotiateAoa(ucfg, dev_info, &conn_err);
         }
 
@@ -466,11 +482,23 @@ int main(int argc, char** argv) {
         const UsbLinkSpeed conn_speed =
             (dev_info.usb_speed != UsbLinkSpeed::Unknown) ? dev_info.usb_speed : pre_speed;
 
+        const char* audio_mode_desc = "Video-Only (No Device Audio)";
+        if (opts.enable_device_audio) {
+            if (use_aoa_this_attempt) {
+                audio_mode_desc = "AOA Playback Capture";
+            } else if (opts.phone_audio_dup && dev_info.android_sdk >= 33) {
+                audio_mode_desc = "Phone + PC Dual Output";
+            } else {
+                audio_mode_desc = "PC/OBS Only (Phone Auto-Muted)";
+            }
+        }
+
         std::cout << (use_aoa_this_attempt ? "[USB-AOA] Connected: " : "[USB-ADB] Connected: ")
                   << dev_info.display_model
                   << " | Link: " << UsbLinkSpeedName(conn_speed)
                   << " | Locked Max Edge: " << locked_max_dim << "px"
-                  << " | Target: " << (target_bps / 1000000U) << " Mbps @ " << opts.max_fps << "fps\n";
+                  << " | Target: " << (target_bps / 1000000U) << " Mbps @ " << opts.max_fps << "fps"
+                  << " | Audio: " << audio_mode_desc << "\n";
         if (use_aoa_this_attempt) {
             std::cout << "[AOA] 請在手機彈出的「TJCap Companion」點擊『🚀 授權螢幕錄製並開始 USB-C 直播』！\n";
         }
@@ -732,6 +760,7 @@ int main(int argc, char** argv) {
         };
 
         auto on_audio_disabled_cb = [&](int android_sdk, bool /*is_err*/) {
+            if (!opts.enable_device_audio) return;
             char msg[192] = {0};
             std::snprintf(
                 msg,

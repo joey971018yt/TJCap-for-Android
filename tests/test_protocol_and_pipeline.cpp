@@ -1,4 +1,6 @@
+#include "android_vcam/adb_stream_session.h"
 #include "android_vcam/android_stream_protocol.h"
+#include "android_vcam/app_resource.h"
 #include "android_vcam/app_updater.h"
 #include "android_vcam/diagnostics.h"
 #include "android_vcam/image_convert.h"
@@ -399,6 +401,12 @@ void TestStrictUsbFilterSafetyAndE205Diag() {
     TEST_CHECK(ClassifyUsbOrTransportError("libusb_open access denied on Android USB node") ==
                DiagCode::E201_AndroidUsbDriverIssue);
     TEST_CHECK(ParseDiagCodeToken("TJCAP-E205") == DiagCode::E205_UsbPortOrFilterFault);
+
+    // 8. Default phone audio policy: PC/OBS-only output (phone speaker auto-muted unless explicitly duplicated)
+    AdbSessionConfig default_adb_cfg{};
+    TEST_CHECK(default_adb_cfg.enable_audio == true);
+    TEST_CHECK(default_adb_cfg.duplicate_audio_on_phone == false);
+    TEST_CHECK(std::string(ANDROID_VCAM_VER_DISPLAY_STR) == "1.0.3");
 }
 
 }  // namespace
