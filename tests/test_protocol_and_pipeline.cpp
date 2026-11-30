@@ -318,9 +318,87 @@ void TestUpdaterAndDiagnosticsRedaction() {
     TEST_CHECK(redacted.find("R5C****-REDACTED") != std::string::npos);
 
     std::string issue_url = BuildGitHubNewIssueUrl(
-        "joey971018yt", "TJCap-for-Android", "1.0.0", DiagCode::E301_UsbDebugUnauthorized, sensitive);
+        "joey971018yt", "TJCap-for-Android", "1.0.2", DiagCode::E301_UsbDebugUnauthorized, sensitive);
     TEST_CHECK(issue_url.find("https://github.com/joey971018yt/TJCap-for-Android/issues/new?") == 0U);
     TEST_CHECK(issue_url.find("JoeyLin") == std::string::npos);
+}
+
+void TestStrictUsbFilterSafetyAndE205Diag() {
+    std::cout << "[Test 7] Strict AOA USB node filter safety (excludes MediaTek/Qualcomm BT, Hubs, HID, SSDs) & E205...\n";
+
+    // 1. MediaTek onboard Bluetooth / Wi-Fi (VID_0E8D) MUST NEVER match!
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_0E8D&PID_0616&REV_0100", L"USB\\VID_0E8D&PID_0616"},
+        {L"USB\\Class_E0&SubClass_01&Prot_01", L"USB\\COMPOSITE"},
+        L"usbccgp",
+        L"Bluetooth"));
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_0E8D&PID_2008"},
+        {L"USB\\COMPOSITE"},
+        L"usbccgp",
+        L"USB"));
+
+    // 2. Qualcomm onboard Bluetooth / WWAN (VID_05C6) MUST NEVER match!
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_05C6&PID_90DB"},
+        {L"USB\\COMPOSITE"},
+        L"usbccgp",
+        L"USB"));
+
+    // 3. Samsung / LG Monitor USB Hub (Class_09 / usbhub3) MUST NEVER match!
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_04E8&PID_2F00"},
+        {L"USB\\USB30_HUB", L"USB\\Class_09&SubClass_00"},
+        L"USBHUB3",
+        L"USB"));
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_1004&PID_9A18"},
+        {L"USB\\Class_09"},
+        L"USBHUB3",
+        L"USB"));
+
+    // 4. Xiaomi 2.4GHz Wireless Mouse Receiver (VID_2717 + HID) & Samsung T7 SSD (VID_04E8 + Mass Storage) MUST NEVER match!
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_2717&PID_5013"},
+        {L"USB\\Class_03&SubClass_01&Prot_02"},
+        L"HidUsb",
+        L"HIDClass"));
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_04E8&PID_4001"},
+        {L"USB\\Class_08&SubClass_06&Prot_62"},
+        L"UASPStor",
+        L"SCSIAdapter"));
+
+    // 5. Child composite interface (&MI_01) MUST NEVER match!
+    TEST_CHECK(!IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_18D1&PID_4EE7&MI_01"},
+        {L"USB\\Class_FF&SubClass_42&Prot_01"},
+        L"WinUsb",
+        L"AndroidUsbDeviceClass"));
+
+    // 6. Legitimate Google AOA Accessory (18D1:2D00 / 2D01) and verified Samsung/Xiaomi MTP composite phones DO match!
+    TEST_CHECK(IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_18D1&PID_2D00&REV_0404"},
+        {L"USB\\Class_FF&SubClass_FF&Prot_00"},
+        L"",
+        L"USB"));
+    TEST_CHECK(IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_04E8&PID_6860&REV_0400"},
+        {L"USB\\DevClass_00&SubClass_00&Prot_00", L"USB\\COMPOSITE"},
+        L"usbccgp",
+        L"USB"));
+    TEST_CHECK(IsStrictAoaCandidateUsbNode(
+        {L"USB\\VID_2717&PID_FF40"},
+        {L"USB\\MS_COMP_MTP"},
+        L"WUDFRd",
+        L"WPD"));
+
+    // 7. E205 & E201 error classification
+    TEST_CHECK(ClassifyUsbOrTransportError("USB node failed CM_PROB=39") == DiagCode::E205_UsbPortOrFilterFault);
+    TEST_CHECK(ClassifyUsbOrTransportError("Device failed Code 43") == DiagCode::E205_UsbPortOrFilterFault);
+    TEST_CHECK(ClassifyUsbOrTransportError("libusb_open access denied on Android USB node") ==
+               DiagCode::E201_AndroidUsbDriverIssue);
+    TEST_CHECK(ParseDiagCodeToken("TJCAP-E205") == DiagCode::E205_UsbPortOrFilterFault);
 }
 
 }  // namespace
@@ -332,6 +410,7 @@ int main() {
     TestAdbDevicesParserAndUsbSpeedGating();
     TestSharedMemoryIpcAndImagePipeline();
     TestUpdaterAndDiagnosticsRedaction();
+    TestStrictUsbFilterSafetyAndE205Diag();
     std::cout << "\nAll TJCap for Android (ADB + Companion AOA) protocol, IPC, USB gating, updater & diagnostics unit tests PASSED!\n";
     return 0;
 }

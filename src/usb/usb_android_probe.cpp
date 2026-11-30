@@ -44,7 +44,63 @@ bool LooksLikeWirelessSerial(std::string_view serial) {
     return false;
 }
 
+std::wstring ToLowerWideCommon(std::wstring_view sv) {
+    std::wstring s(sv);
+    for (wchar_t& c : s) {
+        if (c >= L'A' && c <= L'Z') {
+            c = static_cast<wchar_t>(c - L'A' + L'a');
+        } else {
+            c = static_cast<wchar_t>(std::towlower(c));
+        }
+    }
+    return s;
+}
+
+bool IsGoogleAoaAccessoryHardwareId(const std::wstring& low_hwid) {
+    if (low_hwid.find(L"vid_18d1") == std::wstring::npos) return false;
+    return low_hwid.find(L"pid_2d00") != std::wstring::npos ||
+           low_hwid.find(L"pid_2d01") != std::wstring::npos ||
+           low_hwid.find(L"pid_2d04") != std::wstring::npos ||
+           low_hwid.find(L"pid_2d05") != std::wstring::npos;
+}
+
+// Dedicated Android smartphone/tablet Vendor IDs (strictly excludes chipset/PC peripheral vendors!)
+bool IsStrictPhoneVendorId(const std::wstring& low_hwid) {
+    static const wchar_t* kPhoneVids[] = {
+        L"vid_18d1",  // Google (Pixel / Nexus / AOSP ADB / AOA)
+        L"vid_04e8",  // Samsung
+        L"vid_2717",  // Xiaomi / Redmi / POCO
+        L"vid_22d9",  // OPPO / Realme / OnePlus
+        L"vid_2a70",  // OnePlus
+        L"vid_2d95",  // vivo / iQOO
+        L"vid_0fce",  // Sony Xperia
+        L"vid_12d1",  // Huawei / Honor
+        L"vid_22b8",  // Motorola
+        L"vid_0bb4",  // HTC
+        L"vid_2916",  // Nothing
+        L"vid_19d2",  // ZTE / Nubia / RedMagic
+        L"vid_04dd",  // Sharp Aquos
+        L"vid_2ae5",  // Fairphone
+    };
+    for (const wchar_t* v : kPhoneVids) {
+        if (low_hwid.find(v) != std::wstring::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 #ifdef _WIN32
+// Multi-product PC/Chipset/Monitor OEMs (MediaTek, Qualcomm, LG, ASUS, Lenovo) —
+// NEVER match blindly by VID alone because onboard Wi-Fi/Bluetooth (MT7921/MT7922/QCA),
+// monitor USB hubs, and mice/keyboards share these VIDs! Require explicit MTP/PTP/ADB phone interface hints.
+bool IsMultiProductAndroidVid(const std::wstring& low_hwid) {
+    return low_hwid.find(L"vid_0e8d") != std::wstring::npos ||  // MediaTek (also onboard Wi-Fi/BT!)
+           low_hwid.find(L"vid_05c6") != std::wstring::npos ||  // Qualcomm (also WWAN/BT!)
+           low_hwid.find(L"vid_1004") != std::wstring::npos ||  // LG (also monitor USB hubs!)
+           low_hwid.find(L"vid_0b05") != std::wstring::npos ||  // ASUS
+           low_hwid.find(L"vid_17ef") != std::wstring::npos;    // Lenovo
+}
 std::string WideToUtf8(const std::wstring& w) {
     if (w.empty()) return {};
     int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
@@ -55,10 +111,7 @@ std::string WideToUtf8(const std::wstring& w) {
 }
 
 std::wstring ToLowerWide(std::wstring s) {
-    for (wchar_t& c : s) {
-        c = static_cast<wchar_t>(std::towlower(c));
-    }
-    return s;
+    return ToLowerWideCommon(s);
 }
 
 std::vector<std::wstring> ParseMultiSzWide(const BYTE* raw, DWORD byte_len) {
@@ -74,41 +127,6 @@ std::vector<std::wstring> ParseMultiSzWide(const BYTE* raw, DWORD byte_len) {
         start = end + 1;
     }
     return list;
-}
-
-// Dedicated Android smartphone/tablet Vendor IDs
-bool IsDedicatedAndroidVid(const std::wstring& low_hwid) {
-    static const wchar_t* kDedicatedVids[] = {
-        L"vid_18d1",  // Google (Pixel / Nexus / AOSP ADB)
-        L"vid_04e8",  // Samsung Galaxy / Tab
-        L"vid_2717",  // Xiaomi / Redmi / POCO
-        L"vid_22d9",  // OPPO / Realme / OnePlus
-        L"vid_2a70",  // OnePlus
-        L"vid_2d95",  // vivo / iQOO
-        L"vid_0fce",  // Sony Xperia
-        L"vid_12d1",  // Huawei / Honor
-        L"vid_22b8",  // Motorola
-        L"vid_0bb4",  // HTC
-        L"vid_2916",  // Nothing
-        L"vid_19d2",  // ZTE / Nubia / RedMagic
-        L"vid_0e8d",  // MediaTek Android
-        L"vid_05c6",  // Qualcomm Android
-        L"vid_04dd",  // Sharp Aquos
-        L"vid_2ae5",  // Fairphone
-        L"vid_1004",  // LG Mobile
-    };
-    for (const wchar_t* v : kDedicatedVids) {
-        if (low_hwid.find(v) != std::wstring::npos) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Multi-product PC+Phone OEMs (ASUS, Lenovo) — require MTP/PTP/ADB composite hint to avoid matching mice/keyboards
-bool IsMultiProductAndroidVid(const std::wstring& low_hwid) {
-    return low_hwid.find(L"vid_0b05") != std::wstring::npos ||
-           low_hwid.find(L"vid_17ef") != std::wstring::npos;
 }
 
 // GUID_DEVINTERFACE_USB_HUB {f18a0e88-c30c-11d0-8815-00a0c906bed8}
@@ -221,11 +239,13 @@ UsbLinkSpeed QueryUsbPortSpeedFromHub(DEVINST usb_dev_inst, uint16_t* out_bcd_us
         return UsbLinkSpeed::Unknown;
     }
 
+    // Open the USB Hub with 0 (device-query-only) access so we never request write permissions
+    // or interfere with active PnP / power state transitions on the USB controller!
     HANDLE hHub = CreateFileW(
-        hub_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        hub_path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (hHub == INVALID_HANDLE_VALUE) {
         hHub = CreateFileW(
-            hub_path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            hub_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     }
     if (hHub == INVALID_HANDLE_VALUE) {
         return UsbLinkSpeed::Unknown;
@@ -462,15 +482,112 @@ std::filesystem::path ResolveBundledServerJarPath(const std::filesystem::path& b
     return p1;
 }
 
+bool IsStrictAoaCandidateUsbNode(
+    const std::vector<std::wstring>& hardware_ids,
+    const std::vector<std::wstring>& compatible_ids,
+    std::wstring_view service_name,
+    std::wstring_view class_name) {
+    if (hardware_ids.empty()) return false;
+
+    std::wstring low_svc = ToLowerWideCommon(service_name);
+    std::wstring low_cls = ToLowerWideCommon(class_name);
+
+    // 1. Explicitly reject USB Hubs, HID, Bluetooth, Network/Wi-Fi, Storage, Audio, Camera, Printer
+    static const wchar_t* kBlockedServices[] = {
+        L"usbhub", L"usbhub3", L"iusb3hub", L"nusb3hub", L"asmthub3",
+        L"hidusb", L"kbdhid", L"mouhid",
+        L"bthusb", L"ibtusb", L"mtkbtfilterx", L"qcbluetooth",
+        L"usbstor", L"uaspstor",
+        L"usbvideo", L"usbaudio", L"usbaudio2", L"usbprint",
+        L"mtkwl6ex", L"netwtw", L"rtwlanu",
+    };
+    for (const wchar_t* bs : kBlockedServices) {
+        if (!low_svc.empty() && low_svc.find(bs) != std::wstring::npos) {
+            return false;
+        }
+    }
+
+    static const wchar_t* kBlockedClasses[] = {
+        L"bluetooth", L"hidclass", L"keyboard", L"mouse",
+        L"net", L"diskdrive", L"hdc", L"volume",
+        L"camera", L"image", L"media", L"audioendpoint", L"printer",
+    };
+    for (const wchar_t* bc : kBlockedClasses) {
+        if (low_cls == bc) {
+            return false;
+        }
+    }
+
+    bool has_composite_compat = false;
+    bool has_phone_func_compat = false;
+    for (const auto& c : compatible_ids) {
+        std::wstring lc = ToLowerWideCommon(c);
+        // Block Hub (09), HID (03), Mass Storage (08), Audio (01), Video/UVC (0E), Wireless/BT (E0), SmartCard (0B)
+        if (lc.find(L"class_09") != std::wstring::npos ||
+            lc.find(L"class_03") != std::wstring::npos ||
+            lc.find(L"class_08") != std::wstring::npos ||
+            lc.find(L"class_01") != std::wstring::npos ||
+            lc.find(L"class_0e") != std::wstring::npos ||
+            lc.find(L"class_e0") != std::wstring::npos ||
+            lc.find(L"class_0b") != std::wstring::npos) {
+            return false;
+        }
+        if (lc.find(L"usb\\composite") != std::wstring::npos ||
+            lc.find(L"devclass_00&subclass_00") != std::wstring::npos) {
+            has_composite_compat = true;
+        }
+        if (lc.find(L"ms_comp_mtp") != std::wstring::npos ||
+            lc.find(L"class_06") != std::wstring::npos ||
+            lc.find(L"class_ff&subclass_42") != std::wstring::npos) {
+            has_phone_func_compat = true;
+        }
+    }
+
+    bool is_aoa_pid = false;
+    bool is_strict_phone_vid = false;
+    for (const auto& raw_id : hardware_ids) {
+        std::wstring lid = ToLowerWideCommon(raw_id);
+        // Never attach filter to child interface (&MI_xx), Apple, or root hub
+        if (lid.find(L"&mi_") != std::wstring::npos ||
+            lid.find(L"root_hub") != std::wstring::npos ||
+            lid.find(L"vid_05ac") != std::wstring::npos) {
+            return false;
+        }
+        if (IsGoogleAoaAccessoryHardwareId(lid)) {
+            is_aoa_pid = true;
+        }
+        if (IsStrictPhoneVendorId(lid)) {
+            is_strict_phone_vid = true;
+        }
+    }
+
+    // Explicit Google AOA Accessory PIDs (18D1:2D00/2D01/2D04/2D05) are always valid AOA targets
+    if (is_aoa_pid) {
+        return true;
+    }
+
+    // Standard smartphone parent nodes must come from a dedicated phone VID AND be a composite/MTP/PTP/ADB device
+    // (prevents matching Xiaomi 2.4GHz mouse dongles, Samsung T7 SSDs, or Samsung/LG monitor USB hubs!)
+    if (!is_strict_phone_vid) {
+        return false;
+    }
+    const bool is_composite_or_wpd =
+        (low_svc == L"usbccgp" || low_svc == L"wudfrd" || low_svc == L"winusb" ||
+         low_cls == L"wpd" || has_composite_compat || has_phone_func_compat);
+    return is_composite_or_wpd;
+}
+
 UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
     uint16_t* out_bcd_usb,
     bool* out_any_android_usb,
     bool* out_adb_iface_found,
-    std::string* out_hw_desc) {
+    std::string* out_hw_desc,
+    uint32_t* out_usb_problem_code) {
     if (out_bcd_usb) *out_bcd_usb = 0;
     if (out_any_android_usb) *out_any_android_usb = false;
     if (out_adb_iface_found) *out_adb_iface_found = false;
     if (out_hw_desc) out_hw_desc->clear();
+    if (out_usb_problem_code) *out_usb_problem_code = 0;
 
 #ifdef _WIN32
     HDEVINFO dev_info = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
@@ -482,6 +599,7 @@ UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
     bool found_adb_iface = false;
     UsbLinkSpeed best_speed = UsbLinkSpeed::Unknown;
     uint16_t best_bcd = 0;
+    uint32_t detected_problem_code = 0;
     std::string best_desc;
 
     SP_DEVINFO_DATA dev_data{};
@@ -504,10 +622,28 @@ UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
             compats = ParseMultiSzWide(compat_buf, compat_size);
         }
 
+        wchar_t svc_buf[128] = {0};
+        SetupDiGetDeviceRegistryPropertyW(
+            dev_info,
+            &dev_data,
+            SPDRP_SERVICE,
+            nullptr,
+            reinterpret_cast<BYTE*>(svc_buf),
+            sizeof(svc_buf) - sizeof(wchar_t),
+            nullptr);
+        std::wstring low_svc = ToLowerWide(svc_buf);
+
+        // Skip USB Hubs, mass storage SSDs, HID mice/keyboards, Bluetooth/Wi-Fi adapters
+        if (low_svc == L"usbhub" || low_svc == L"usbhub3" || low_svc == L"usbstor" ||
+            low_svc == L"uaspstor" || low_svc == L"hidusb" || low_svc == L"bthusb" ||
+            low_svc == L"ibtusb" || low_svc == L"mtkbtfilterx") {
+            continue;
+        }
+
         bool is_apple = false;
         bool has_adb_compat = false;
         bool has_mtp_ptp_compat = false;
-        bool has_hid_or_uvc_or_bt = false;
+        bool has_non_phone_class = false;
 
         for (const auto& c : compats) {
             std::wstring lc = ToLowerWide(c);
@@ -517,10 +653,12 @@ UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
             if (lc.find(L"class_06") != std::wstring::npos || lc.find(L"ms_comp_mtp") != std::wstring::npos) {
                 has_mtp_ptp_compat = true;
             }
-            if (lc.find(L"class_03") != std::wstring::npos ||
-                lc.find(L"class_0e") != std::wstring::npos ||
-                lc.find(L"class_e0") != std::wstring::npos) {
-                has_hid_or_uvc_or_bt = true;
+            if (lc.find(L"class_03") != std::wstring::npos ||  // HID
+                lc.find(L"class_08") != std::wstring::npos ||  // Mass Storage
+                lc.find(L"class_09") != std::wstring::npos ||  // USB Hub
+                lc.find(L"class_0e") != std::wstring::npos ||  // UVC Webcam
+                lc.find(L"class_e0") != std::wstring::npos) {  // Wireless / Bluetooth
+                has_non_phone_class = true;
             }
         }
 
@@ -545,28 +683,39 @@ UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
         std::wstring friendly_w(friendly_buf);
         std::wstring low_friendly = ToLowerWide(friendly_w);
         if (low_friendly.find(L"adb interface") != std::wstring::npos ||
-            low_friendly.find(L"android") != std::wstring::npos) {
-            if (low_friendly.find(L"adb") != std::wstring::npos) {
-                has_adb_compat = true;
-            }
+            (low_friendly.find(L"android") != std::wstring::npos && low_friendly.find(L"adb") != std::wstring::npos)) {
+            has_adb_compat = true;
+        }
+        if (low_friendly.find(L"mtp") != std::wstring::npos) {
+            has_mtp_ptp_compat = true;
         }
 
         bool matched_this = has_adb_compat;
         for (const auto& id : hwids) {
             std::wstring lid = ToLowerWide(id);
-            if (lid.find(L"vid_05ac") != std::wstring::npos) {
+            if (lid.find(L"vid_05ac") != std::wstring::npos || lid.find(L"root_hub") != std::wstring::npos) {
                 is_apple = true;
                 break;
             }
-            if (IsDedicatedAndroidVid(lid) && !has_hid_or_uvc_or_bt) {
+            if (IsGoogleAoaAccessoryHardwareId(lid)) {
                 matched_this = true;
-            } else if (IsMultiProductAndroidVid(lid) && (has_adb_compat || has_mtp_ptp_compat)) {
+            } else if (IsStrictPhoneVendorId(lid) && !has_non_phone_class) {
+                matched_this = true;
+            } else if (IsMultiProductAndroidVid(lid) && (has_adb_compat || has_mtp_ptp_compat) && !has_non_phone_class) {
                 matched_this = true;
             }
         }
 
         if (is_apple || !matched_this) {
             continue;
+        }
+
+        ULONG dn_status = 0;
+        ULONG dn_problem = 0;
+        if (CM_Get_DevNode_Status(&dn_status, &dn_problem, dev_data.DevInst, 0) == CR_SUCCESS) {
+            if ((dn_status & DN_HAS_PROBLEM) != 0 && dn_problem != 0 && detected_problem_code == 0) {
+                detected_problem_code = static_cast<uint32_t>(dn_problem);
+            }
         }
 
         found_any_android = true;
@@ -591,6 +740,7 @@ UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
     if (out_adb_iface_found) *out_adb_iface_found = found_adb_iface;
     if (out_bcd_usb) *out_bcd_usb = best_bcd;
     if (out_hw_desc) *out_hw_desc = best_desc;
+    if (out_usb_problem_code) *out_usb_problem_code = detected_problem_code;
     return best_speed;
 #else
     return UsbLinkSpeed::Unknown;

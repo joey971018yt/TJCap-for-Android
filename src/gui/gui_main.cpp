@@ -63,6 +63,7 @@ constexpr UINT_PTR kTimerRefreshId = 1;
 constexpr UINT_PTR kTimerStartupUpdateId = 2;
 constexpr UINT_PTR kTimerPreviewId = 3;
 constexpr UINT_PTR kTimerTelemetryId = 4;
+constexpr UINT_PTR kTimerDeviceChangeDebounceId = 5;
 
 enum class DshowRegState {
     NotRegistered,
@@ -75,6 +76,7 @@ enum class AndroidUsbState {
     PluggedNoUsbDebug,
     PluggedUnauthorized,
     PluggedOffline,
+    PluggedHardwareFault,
     PluggedReady,
 };
 
@@ -84,6 +86,7 @@ struct SystemHealth {
     bool server_jar_ok = false;
     bool mf_h264_ok = true;
     AndroidUsbState android_usb = AndroidUsbState::Unplugged;
+    uint32_t usb_problem_code = 0;
     std::wstring android_device_desc;
     std::vector<std::wstring> missing_core_files;
     std::wstring os_version_desc;
@@ -305,12 +308,16 @@ SystemHealth ProbeSystemHealth(const std::filesystem::path& base_dir, bool query
 
     bool any_android_usb = false;
     bool adb_iface_present = false;
+    uint32_t usb_prob = 0;
     std::string hw_desc;
-    ProbeConnectedAndroidLinkSpeed(nullptr, &any_android_usb, &adb_iface_present, &hw_desc);
+    ProbeConnectedAndroidLinkSpeed(nullptr, &any_android_usb, &adb_iface_present, &hw_desc, &usb_prob);
     h.android_device_desc = Utf8ToWide(hw_desc);
+    h.usb_problem_code = usb_prob;
 
     if (!any_android_usb) {
         h.android_usb = AndroidUsbState::Unplugged;
+    } else if (usb_prob != 0) {
+        h.android_usb = AndroidUsbState::PluggedHardwareFault;
     } else if (!adb_iface_present) {
         h.android_usb = AndroidUsbState::PluggedNoUsbDebug;
     } else {
@@ -991,7 +998,10 @@ private:
             push_unique_code(DiagCode::E104_DshowNotRegistered);
             ++issue_count;
         }
-        if (h.android_usb == AndroidUsbState::PluggedNoUsbDebug) {
+        if (h.android_usb == AndroidUsbState::PluggedHardwareFault) {
+            push_unique_code(DiagCode::E205_UsbPortOrFilterFault);
+            ++issue_count;
+        } else if (h.android_usb == AndroidUsbState::PluggedNoUsbDebug) {
             push_unique_code(DiagCode::E201_AndroidUsbDriverIssue);
             ++issue_count;
         } else if (h.android_usb == AndroidUsbState::PluggedUnauthorized) {
@@ -1071,6 +1081,10 @@ private:
                 break;
             case AndroidUsbState::PluggedOffline:
                 rpt += "8. Android USB-C : [WARN] ADB 裝置處於離線狀態，建議重插傳輸線 (TJCAP-E204)\n";
+                break;
+            case AndroidUsbState::PluggedHardwareFault:
+                rpt += "8. Android USB-C : [FAIL] Windows 裝置管理員回報 USB 節點異常 CM_PROB=" +
+                       std::to_string(h.usb_problem_code) + " (TJCAP-E205)\n";
                 break;
             case AndroidUsbState::Unplugged:
                 rpt += "8. Android USB-C : [INFO] 目前尚未插入 Android 手機 / 平板 USB-C\n";
@@ -2742,6 +2756,9 @@ private:
     }
 
     void RefreshHealthAndUi(bool force_usb_speed_reprobe = false) {
+        if (driver_setup_in_progress_.load(std::memory_order_acquire)) {
+            return;
+        }
         bool running = host_running_.load(std::memory_order_acquire);
         uint64_t now_ms = GetTickCount64();
         bool allow_adb_query = (!running) && (force_usb_speed_reprobe || (now_ms - last_adb_probe_ms_ >= 4000ULL));
@@ -2757,9 +2774,10 @@ private:
                     detected_usb_speed_ = UsbLinkSpeed::Unknown;
                     PopulateResolutionOptionsForSpeed(UsbLinkSpeed::Unknown, false);
                 }
-            } else if (force_usb_speed_reprobe ||
-                       prev_android_usb_ == AndroidUsbState::Unplugged ||
-                       detected_usb_speed_ == UsbLinkSpeed::Unknown) {
+            } else if (health_.android_usb != AndroidUsbState::PluggedHardwareFault &&
+                       (force_usb_speed_reprobe ||
+                        prev_android_usb_ == AndroidUsbState::Unplugged ||
+                        detected_usb_speed_ == UsbLinkSpeed::Unknown)) {
                 UsbLinkSpeed new_spd = ProbeConnectedAndroidLinkSpeed();
                 if (new_spd != detected_usb_speed_) {
                     detected_usb_speed_ = new_spd;
@@ -2834,6 +2852,10 @@ private:
             headline = running_mock_
                            ? L"🟢 TJCap for Android 正在輸出自測動態彩條與 48kHz 測試音（請開啟 OBS 預覽）"
                            : L"🟢 TJCap for Android 有線投影執行中（已鎖定所選解析度 + 48kHz 系統內錄音訊）";
+        } else if (health_.android_usb == AndroidUsbState::PluggedHardwareFault) {
+            bg_color = RGB(255, 241, 240);
+            accent_color = RGB(196, 43, 28);
+            headline = L"⚠️ 偵測到 USB 節點異常（請點「安裝／修復驅動」清除舊版過濾層後重開機，或換線改插主機板後方孔）";
         } else if (health_.android_usb == AndroidUsbState::PluggedUnauthorized) {
             bg_color = RGB(255, 248, 232);
             accent_color = RGB(180, 105, 14);
@@ -2930,6 +2952,10 @@ private:
             case AndroidUsbState::PluggedOffline:
                 phone_txt = L"• Android USB-C：⚠️ ADB 離線（請重插 USB-C 線材）" + speed_suffix;
                 break;
+            case AndroidUsbState::PluggedHardwareFault:
+                phone_txt = L"• Android USB-C：❌ USB 節點異常 (Code " + std::to_wstring(health_.usb_problem_code) +
+                            L") — 請點「安裝／修復驅動」後重開機，或改插主機板後方 USB 孔";
+                break;
             case AndroidUsbState::Unplugged:
                 phone_txt = L"• Android USB-C：🔌 尚未插入 USB-C（插入後自動辨識 USB 3.x / 2.0 速率並更新可選上限）";
                 break;
@@ -2950,6 +2976,9 @@ private:
     }
 
     bool RunDriverSetupElevated(const wchar_t* arg_flag) {
+        if (driver_setup_in_progress_.load(std::memory_order_acquire)) {
+            return false;
+        }
         std::filesystem::path exe = base_dir_ / L"android_vcam_driver_setup.exe";
         if (!std::filesystem::exists(exe)) {
             AppendLogLine(L"[錯誤] 找不到 android_vcam_driver_setup.exe，請確認程式資料夾檔案完整！");
@@ -2958,7 +2987,17 @@ private:
             return false;
         }
 
+        // Always stop the capture host and cancel pending USB debounce probes before touching drivers/ADB!
+        if (host_running_.load(std::memory_order_acquire)) {
+            StopHostProcess();
+        }
+        if (hwnd_) {
+            KillTimer(hwnd_, kTimerDeviceChangeDebounceId);
+        }
+
         AppendLogLine(std::wstring(L"[系統] 正在請求系統管理員權限執行 android_vcam_driver_setup.exe ") + arg_flag + L" ...");
+
+        driver_setup_in_progress_.store(true, std::memory_order_release);
 
         SHELLEXECUTEINFOW sei{};
         sei.cbSize = sizeof(sei);
@@ -2971,6 +3010,7 @@ private:
         sei.nShow = SW_HIDE;
 
         if (!ShellExecuteExW(&sei)) {
+            driver_setup_in_progress_.store(false, std::memory_order_release);
             DWORD err = GetLastError();
             if (err == ERROR_CANCELLED) {
                 AppendLogLine(L"[取消] 使用者取消了管理員權限授權 (UAC)。");
@@ -2991,14 +3031,27 @@ private:
             DWORD exit_code = 1;
             GetExitCodeProcess(sei.hProcess, &exit_code);
             CloseHandle(sei.hProcess);
+            driver_setup_in_progress_.store(false, std::memory_order_release);
             RefreshHealthAndUi(true);
             if (exit_code == 0) {
                 AppendLogLine(L"[成功] TJCap for Android 虛擬擷取卡與內建 ADB 服務設定完成！");
                 return true;
             }
+            if (exit_code == 2) {
+                AppendLogLine(
+                    L"[修復完成] 已自動清除舊版殘留的 libusb0 USB 過濾層！請先拔除手機並「重新啟動電腦一次」，即可徹底恢復穩定 USB 熱插拔。");
+                MessageBoxW(
+                    hwnd_,
+                    L"已完成虛擬擷取卡註冊，並自動清除了舊版殘留的 USB 過濾層 (libusb0)！\n\n"
+                    L"👉 請現在「先拔除手機 USB 線，並重新啟動電腦一次」，讓 Windows 徹底卸載舊驅動後，即可恢復正常熱插拔使用。",
+                    L"建議重新啟動電腦",
+                    MB_ICONINFORMATION | MB_OK);
+                return true;
+            }
             AppendLogLine(L"[提醒] 設定程式回傳代碼 " + std::to_wstring(exit_code) + L"，請確認檔案完整或重試。");
             return false;
         }
+        driver_setup_in_progress_.store(false, std::memory_order_release);
         RefreshHealthAndUi(true);
         return true;
     }
@@ -4083,6 +4136,9 @@ private:
             case WM_TIMER:
                 if (wParam == kTimerRefreshId) {
                     RefreshHealthAndUi(false);
+                } else if (wParam == kTimerDeviceChangeDebounceId) {
+                    KillTimer(hwnd_, kTimerDeviceChangeDebounceId);
+                    RefreshHealthAndUi(true);
                 } else if (wParam == kTimerStartupUpdateId) {
                     KillTimer(hwnd_, kTimerStartupUpdateId);
                     if (!host_running_.load(std::memory_order_acquire)) {
@@ -4097,7 +4153,12 @@ private:
 
             case WM_DEVICECHANGE:
                 if (wParam == DBT_DEVNODES_CHANGED) {
-                    RefreshHealthAndUi(true);
+                    // Debounce bursty PnP hotplug notifications by 700ms so USB VBUS & drivers settle
+                    // before querying USB Hub IOCTLs or spawning ADB!
+                    if (!driver_setup_in_progress_.load(std::memory_order_acquire) &&
+                        !shutting_down_.load(std::memory_order_acquire)) {
+                        SetTimer(hwnd_, kTimerDeviceChangeDebounceId, 700, nullptr);
+                    }
                 }
                 return TRUE;
 
@@ -4247,6 +4308,7 @@ private:
             case WM_CLOSE:
                 shutting_down_.store(true, std::memory_order_release);
                 KillTimer(hwnd_, kTimerRefreshId);
+                KillTimer(hwnd_, kTimerDeviceChangeDebounceId);
                 KillTimer(hwnd_, kTimerStartupUpdateId);
                 KillTimer(hwnd_, kTimerPreviewId);
                 KillTimer(hwnd_, kTimerTelemetryId);
@@ -4352,6 +4414,7 @@ private:
     HANDLE host_stop_event_ = nullptr;
     std::atomic<bool> host_running_{false};
     std::atomic<bool> user_stopping_host_{false};
+    std::atomic<bool> driver_setup_in_progress_{false};
     bool running_mock_ = false;
     std::thread log_reader_thread_;
 

@@ -27,6 +27,7 @@ enum class DiagCode : uint16_t {
     E202_AdbVersionConflict     = 202,
     E203_TunnelForwardFailed    = 203,
     E204_DeviceBusyOrOffline    = 204,
+    E205_UsbPortOrFilterFault   = 205,
 
     // E3xx: Android USB Debugging Authorization, Agent Push & USB-C Cable I/O
     E301_UsbDebugUnauthorized   = 301,

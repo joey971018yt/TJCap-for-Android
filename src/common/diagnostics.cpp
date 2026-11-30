@@ -102,6 +102,16 @@ const DiagCodeSpec kSpecs[] = {
         false,
     },
     {
+        DiagCode::E205_UsbPortOrFilterFault,
+        DiagSeverity::Error,
+        "TJCAP-E205",
+        "USB 硬體連接埠異常、過電流保護或殘留過濾驅動衝突",
+        "Windows 裝置管理員回報 USB 節點啟動失敗（Code 10 / 19 / 31 / 39 / 43）或 AOA 驅動權限遭拒；可能因舊版 libusb0 過濾層殘留，或 USB-C 線材短路／前置面板供電不足觸發主機板過電流保護（OCP）。",
+        "1. 點擊「🔧 安裝／修復驅動」自動清除殘留的舊版 USB 過濾層，完成後請「先拔除手機並重新啟動電腦一次」。\n"
+        "2. 若重開機後插拔仍會讓 USB 孔斷電或失靈，代表該條 USB-C 線材短路或機殼前置孔壓降異常：請務必更換一條傳輸線，並改插「主機板後方原生 USB 接口」（若已觸發過電流保護，請關機拔除電源線 30 秒放電後再開機）。",
+        true,
+    },
+    {
         DiagCode::E301_UsbDebugUnauthorized,
         DiagSeverity::Warning,
         "TJCAP-E301",
@@ -304,7 +314,13 @@ DiagCode ClassifyUsbOrTransportError(std::string_view raw_err) {
     if (low.find("offline") != std::string::npos || low.find("device busy") != std::string::npos) {
         return DiagCode::E204_DeviceBusyOrOffline;
     }
-    if (low.find("no usb debugging") != std::string::npos || low.find("usb driver") != std::string::npos ||
+    if (low.find("cm_prob") != std::string::npos || low.find("code 19") != std::string::npos ||
+        low.find("code 39") != std::string::npos || low.find("code 43") != std::string::npos ||
+        low.find("upperfilter") != std::string::npos) {
+        return DiagCode::E205_UsbPortOrFilterFault;
+    }
+    if (low.find("libusb_open") != std::string::npos || low.find("claim aoa") != std::string::npos ||
+        low.find("no usb debugging") != std::string::npos || low.find("usb driver") != std::string::npos ||
         low.find("no permissions") != std::string::npos) {
         return DiagCode::E201_AndroidUsbDriverIssue;
     }

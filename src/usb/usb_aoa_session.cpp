@@ -126,6 +126,10 @@ bool IsAoaAccessoryPid(uint16_t vid, uint16_t pid) {
     return (pid == 0x2D00U || pid == 0x2D01U || pid == 0x2D04U || pid == 0x2D05U);
 }
 
+// Strict smartphone Vendor IDs for AOA control-transfer probing.
+// NEVER include chipset/PC/monitor vendors (MediaTek 0x0E8D, Qualcomm 0x05C6, ASUS 0x0B05,
+// Lenovo 0x17EF, LG 0x1004) here — opening onboard Wi-Fi/Bluetooth or USB Hubs with vendor
+// control request 51 can stall or reset non-phone PC USB peripherals!
 bool IsCandidateAndroidVid(uint16_t vid) {
     static const uint16_t kAndroidVids[] = {
         0x18D1U,  // Google
@@ -140,11 +144,6 @@ bool IsCandidateAndroidVid(uint16_t vid) {
         0x0BB4U,  // HTC
         0x2916U,  // Nothing
         0x19D2U,  // ZTE / RedMagic
-        0x0E8DU,  // MediaTek
-        0x05C6U,  // Qualcomm
-        0x0B05U,  // ASUS
-        0x17EFU,  // Lenovo
-        0x1004U,  // LG
         0x04DDU,  // Sharp
         0x2AE5U,  // Fairphone
     };
@@ -282,7 +281,7 @@ bool UsbAoaSession::OpenAndNegotiateAoa(
                 if (open_err) {
                     *open_err = "libusb_open failed on AOA accessory 18D1:" +
                                 std::to_string(desc.idProduct) + " (code " + std::to_string(orc) +
-                                ") — click '🔧 安裝／修復驅動' once while phone is in AOA mode.";
+                                ") — switch connection mode to ADB (recommended) or run 'android_vcam_driver_setup.exe --enable-aoa-filter' as Admin.";
                 }
                 continue;
             }
@@ -341,7 +340,7 @@ bool UsbAoaSession::OpenAndNegotiateAoa(
 
     std::string aoa_open_err;
     if (!try_open_aoa_accessory(&aoa_open_err)) {
-        // Attempt AOA 51/52/53 switch on any attached standard Android USB device
+        // Attempt AOA 51/52/53 switch on attached verified Android smartphone USB device
         libusb_device** list = nullptr;
         SSIZE_T cnt = impl_->api.get_device_list(impl_->ctx, &list);
         bool switched_to_aoa = false;
@@ -353,6 +352,29 @@ bool UsbAoaSession::OpenAndNegotiateAoa(
                 libusb_device_descriptor desc{};
                 if (impl_->api.get_device_descriptor(list[i], &desc) != 0) continue;
                 if (!IsCandidateAndroidVid(desc.idVendor)) continue;
+                // Skip USB Hubs (0x09), HID (0x03), Mass Storage (0x08), Wireless/Bluetooth (0xE0)
+                if (desc.bDeviceClass == 0x09U || desc.bDeviceClass == 0x03U ||
+                    desc.bDeviceClass == 0x08U || desc.bDeviceClass == 0xE0U) {
+                    continue;
+                }
+
+                // Also inspect interface descriptors to avoid opening Xiaomi wireless mouse dongles or Samsung SSDs
+                bool has_blocked_iface = false;
+                libusb_config_descriptor* cdesc = nullptr;
+                if (impl_->api.get_config_descriptor(list[i], 0, &cdesc) == 0 && cdesc) {
+                    for (uint8_t if_idx = 0; if_idx < cdesc->bNumInterfaces; ++if_idx) {
+                        if (cdesc->interface[if_idx].num_altsetting > 0) {
+                            uint8_t icls = cdesc->interface[if_idx].altsetting[0].bInterfaceClass;
+                            if (icls == 0x03U || icls == 0x08U || icls == 0x09U || icls == 0x0EU || icls == 0xE0U) {
+                                has_blocked_iface = true;
+                                break;
+                            }
+                        }
+                    }
+                    impl_->api.free_config_descriptor(cdesc);
+                }
+                if (has_blocked_iface) continue;
+
                 saw_android_candidate = true;
 
                 libusb_device_handle* h = nullptr;
@@ -401,7 +423,7 @@ bool UsbAoaSession::OpenAndNegotiateAoa(
             if (out_error) {
                 *out_error = "libusb_open access denied on Android USB node (code " +
                              std::to_string(last_open_rc) +
-                             ") — please click '🔧 安裝／修復驅動' once with phone plugged in.";
+                             ") — enable USB Debugging on phone (recommended) or opt-in to AOA filter setup.";
             }
             return false;
         }

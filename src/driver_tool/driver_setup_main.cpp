@@ -145,25 +145,174 @@ bool InstallLibUsb0KernelService(const std::filesystem::path& driver_dir) {
     return true;
 }
 
-bool IsAndroidParentUsbNode(const std::wstring& low_hwid) {
-    if (low_hwid.find(L"&mi_") != std::wstring::npos) return false;
-    static const wchar_t* kAndroidParentVids[] = {
-        L"vid_18d1", L"vid_04e8", L"vid_2717", L"vid_22d9", L"vid_2a70",
-        L"vid_2d95", L"vid_0fce", L"vid_12d1", L"vid_22b8", L"vid_0bb4",
-        L"vid_2916", L"vid_19d2", L"vid_0e8d", L"vid_05c6", L"vid_1004",
-        L"vid_04dd", L"vid_2ae5",
-    };
-    for (const wchar_t* v : kAndroidParentVids) {
-        if (low_hwid.find(v) != std::wstring::npos) return true;
+struct LegacyFilterCleanupSummary {
+    int removed_upper_filters = 0;
+    int remaining_filter_refs = 0;
+    bool removed_tjcap_service = false;
+};
+
+// Safely sweeps ALL USB device nodes (including unplugged/phantom/disabled nodes, NO DIGCF_PRESENT!)
+// and strips any legacy 'libusb0' UpperFilters left behind by v1.0.0/v1.0.1.
+// CRITICAL SAFETY RULE: NEVER call RestartUsbDeviceNode (DIF_PROPERTYCHANGE) during cleanup!
+// Forcing live USB device restarts while a filter driver is wedged can lock up the xHCI controller
+// or kill connected mice/keyboards/hubs. Registry removal takes clean effect on next plug/reboot.
+LegacyFilterCleanupSummary SweepAndRemoveLegacyLibUsb0Filters() {
+    LegacyFilterCleanupSummary summary{};
+
+    // 1. Strip 'libusb0' from UpperFilters across all USB devnodes (present & non-present)
+    HDEVINFO usb_set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
+    if (usb_set != INVALID_HANDLE_VALUE) {
+        SP_DEVINFO_DATA dev_data{};
+        dev_data.cbSize = sizeof(dev_data);
+        for (DWORD idx = 0; SetupDiEnumDeviceInfo(usb_set, idx, &dev_data); ++idx) {
+            BYTE filt_buf[2048] = {0};
+            DWORD reg_type = 0, filt_size = 0;
+            if (!SetupDiGetDeviceRegistryPropertyW(
+                    usb_set, &dev_data, SPDRP_UPPERFILTERS, &reg_type, filt_buf, sizeof(filt_buf), &filt_size)) {
+                continue;
+            }
+            auto filters = ParseMultiSz(filt_buf, filt_size);
+            size_t before = filters.size();
+            filters.erase(
+                std::remove_if(
+                    filters.begin(),
+                    filters.end(),
+                    [](const std::wstring& f) { return ToLowerWide(f) == L"libusb0"; }),
+                filters.end());
+            if (filters.size() == before) {
+                continue;
+            }
+
+            BOOL ok = FALSE;
+            if (filters.empty()) {
+                ok = SetupDiSetDeviceRegistryPropertyW(usb_set, &dev_data, SPDRP_UPPERFILTERS, nullptr, 0);
+            } else {
+                auto raw_msz = SerializeMultiSz(filters);
+                ok = SetupDiSetDeviceRegistryPropertyW(
+                    usb_set, &dev_data, SPDRP_UPPERFILTERS, raw_msz.data(), static_cast<DWORD>(raw_msz.size()));
+            }
+            if (ok) {
+                ++summary.removed_upper_filters;
+            } else {
+                ++summary.remaining_filter_refs;
+            }
+        }
+        SetupDiDestroyDeviceInfoList(usb_set);
     }
-    return false;
+
+    // 2. Check across ALL enumerators whether any other third-party device still references 'libusb0'
+    //    (as Service, UpperFilters, or LowerFilters) before touching the 'libusb0' kernel service.
+    HDEVINFO all_set = SetupDiGetClassDevsW(nullptr, nullptr, nullptr, DIGCF_ALLCLASSES);
+    if (all_set != INVALID_HANDLE_VALUE) {
+        SP_DEVINFO_DATA dev_data{};
+        dev_data.cbSize = sizeof(dev_data);
+        for (DWORD idx = 0; SetupDiEnumDeviceInfo(all_set, idx, &dev_data); ++idx) {
+            wchar_t svc_buf[128] = {0};
+            if (SetupDiGetDeviceRegistryPropertyW(
+                    all_set,
+                    &dev_data,
+                    SPDRP_SERVICE,
+                    nullptr,
+                    reinterpret_cast<BYTE*>(svc_buf),
+                    sizeof(svc_buf) - sizeof(wchar_t),
+                    nullptr)) {
+                if (ToLowerWide(svc_buf) == L"libusb0") {
+                    ++summary.remaining_filter_refs;
+                    break;
+                }
+            }
+            for (DWORD prop : {static_cast<DWORD>(SPDRP_UPPERFILTERS), static_cast<DWORD>(SPDRP_LOWERFILTERS)}) {
+                BYTE fbuf[2048] = {0};
+                DWORD rtype = 0, fsz = 0;
+                if (SetupDiGetDeviceRegistryPropertyW(all_set, &dev_data, prop, &rtype, fbuf, sizeof(fbuf), &fsz)) {
+                    for (const auto& item : ParseMultiSz(fbuf, fsz)) {
+                        if (ToLowerWide(item) == L"libusb0") {
+                            ++summary.remaining_filter_refs;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (summary.remaining_filter_refs > 0) {
+                break;
+            }
+        }
+        SetupDiDestroyDeviceInfoList(all_set);
+    }
+
+    // 3. Also verify no Device Setup Class key under Control\Class has libusb0 as a class filter
+    if (summary.remaining_filter_refs == 0) {
+        HKEY hClassRoot = nullptr;
+        if (RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                L"SYSTEM\\CurrentControlSet\\Control\\Class",
+                0,
+                KEY_READ,
+                &hClassRoot) == ERROR_SUCCESS) {
+            wchar_t sub_name[128] = {0};
+            for (DWORD sub_idx = 0;; ++sub_idx) {
+                DWORD sub_len = 127;
+                if (RegEnumKeyExW(hClassRoot, sub_idx, sub_name, &sub_len, nullptr, nullptr, nullptr, nullptr) !=
+                    ERROR_SUCCESS) {
+                    break;
+                }
+                HKEY hSub = nullptr;
+                if (RegOpenKeyExW(hClassRoot, sub_name, 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+                    for (const wchar_t* val_name : {L"UpperFilters", L"LowerFilters"}) {
+                        BYTE vbuf[2048] = {0};
+                        DWORD vtype = 0, vsz = sizeof(vbuf);
+                        if (RegQueryValueExW(hSub, val_name, nullptr, &vtype, vbuf, &vsz) == ERROR_SUCCESS) {
+                            for (const auto& item : ParseMultiSz(vbuf, vsz)) {
+                                if (ToLowerWide(item) == L"libusb0") {
+                                    ++summary.remaining_filter_refs;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    RegCloseKey(hSub);
+                }
+                if (summary.remaining_filter_refs > 0) break;
+            }
+            RegCloseKey(hClassRoot);
+        }
+    }
+
+    // 4. Only if zero devices and zero setup classes reference 'libusb0', delete the kernel service
+    //    that TJCap's previous versions created (DisplayName == "libusb-win32 - Kernel Driver").
+    if (summary.remaining_filter_refs == 0) {
+        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+        if (scm) {
+            SC_HANDLE svc = OpenServiceW(scm, L"libusb0", SERVICE_QUERY_CONFIG | DELETE);
+            if (svc) {
+                BYTE cfg_buf[4096] = {0};
+                DWORD needed = 0;
+                auto* qcfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(cfg_buf);
+                bool created_by_tjcap = true;
+                if (QueryServiceConfigW(svc, qcfg, sizeof(cfg_buf), &needed) && qcfg->lpDisplayName) {
+                    std::wstring disp = ToLowerWide(qcfg->lpDisplayName);
+                    created_by_tjcap = (disp.find(L"libusb-win32") != std::wstring::npos);
+                }
+                if (created_by_tjcap && DeleteService(svc)) {
+                    summary.removed_tjcap_service = true;
+                }
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+    }
+
+    return summary;
 }
 
-int ConfigureAndroidAoaUpperFilters(bool attach_filter) {
+// Strict opt-in AOA filter attachment: ONLY invoked when the user explicitly passes `--enable-aoa-filter`.
+// Uses `android_vcam::IsStrictAoaCandidateUsbNode` so onboard MediaTek/Qualcomm Wi-Fi/Bluetooth,
+// monitor USB hubs, wireless mouse dongles, and SSDs are NEVER touched!
+int AttachStrictOptInAoaUpperFilters() {
     HDEVINFO dev_info = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
     if (dev_info == INVALID_HANDLE_VALUE) return 0;
 
-    int matched = 0;
+    int attached = 0;
     SP_DEVINFO_DATA dev_data{};
     dev_data.cbSize = sizeof(dev_data);
 
@@ -175,15 +324,38 @@ int ConfigureAndroidAoaUpperFilters(bool attach_filter) {
             continue;
         }
         auto hwids = ParseMultiSz(hwid_buf, req_size);
-        bool is_target = false;
-        for (const auto& id : hwids) {
-            if (IsAndroidParentUsbNode(ToLowerWide(id))) {
-                is_target = true;
-                break;
-            }
+
+        BYTE compat_buf[2048] = {0};
+        DWORD compat_size = 0;
+        std::vector<std::wstring> compats;
+        if (SetupDiGetDeviceRegistryPropertyW(
+                dev_info, &dev_data, SPDRP_COMPATIBLEIDS, &reg_type, compat_buf, sizeof(compat_buf), &compat_size)) {
+            compats = ParseMultiSz(compat_buf, compat_size);
         }
-        if (!is_target) continue;
-        ++matched;
+
+        wchar_t svc_buf[128] = {0};
+        SetupDiGetDeviceRegistryPropertyW(
+            dev_info,
+            &dev_data,
+            SPDRP_SERVICE,
+            nullptr,
+            reinterpret_cast<BYTE*>(svc_buf),
+            sizeof(svc_buf) - sizeof(wchar_t),
+            nullptr);
+
+        wchar_t cls_buf[128] = {0};
+        SetupDiGetDeviceRegistryPropertyW(
+            dev_info,
+            &dev_data,
+            SPDRP_CLASS,
+            nullptr,
+            reinterpret_cast<BYTE*>(cls_buf),
+            sizeof(cls_buf) - sizeof(wchar_t),
+            nullptr);
+
+        if (!android_vcam::IsStrictAoaCandidateUsbNode(hwids, compats, svc_buf, cls_buf)) {
+            continue;
+        }
 
         BYTE filt_buf[1024] = {0};
         DWORD filt_size = 0;
@@ -201,37 +373,22 @@ int ConfigureAndroidAoaUpperFilters(bool attach_filter) {
             }
         }
 
-        if (attach_filter && !has_libusb0) {
+        if (!has_libusb0) {
             filters.push_back(L"libusb0");
             auto raw_msz = SerializeMultiSz(filters);
             if (SetupDiSetDeviceRegistryPropertyW(
                     dev_info, &dev_data, SPDRP_UPPERFILTERS, raw_msz.data(), static_cast<DWORD>(raw_msz.size()))) {
-                std::cout << "[AOA Driver] Attached non-intrusive UpperFilter=libusb0 to Android USB node.\n";
+                std::cout << "[AOA Driver] Attached opt-in UpperFilter=libusb0 to verified Android phone node.\n";
                 RestartUsbDeviceNode(dev_info, dev_data);
+                ++attached;
             }
-        } else if (!attach_filter && has_libusb0) {
-            filters.erase(
-                std::remove_if(
-                    filters.begin(),
-                    filters.end(),
-                    [](const std::wstring& f) { return ToLowerWide(f) == L"libusb0"; }),
-                filters.end());
-            BOOL ok = filters.empty()
-                          ? SetupDiSetDeviceRegistryPropertyW(dev_info, &dev_data, SPDRP_UPPERFILTERS, nullptr, 0)
-                          : SetupDiSetDeviceRegistryPropertyW(
-                                dev_info,
-                                &dev_data,
-                                SPDRP_UPPERFILTERS,
-                                SerializeMultiSz(filters).data(),
-                                static_cast<DWORD>(SerializeMultiSz(filters).size()));
-            if (ok) {
-                RestartUsbDeviceNode(dev_info, dev_data);
-            }
+        } else {
+            ++attached;
         }
     }
 
     SetupDiDestroyDeviceInfoList(dev_info);
-    return matched;
+    return attached;
 }
 
 void UnblockRuntimeFiles(const std::filesystem::path& base_dir) {
@@ -333,6 +490,8 @@ int main(int argc, char** argv) {
 
     bool do_install = true;
     bool do_uninstall = false;
+    bool enable_aoa_filter = false;
+    bool clean_filters_only = false;
     bool status_only = false;
     std::filesystem::path base_dir = ExeDirectory();
 
@@ -344,15 +503,25 @@ int main(int argc, char** argv) {
         } else if (arg == "--install" || arg == "/i") {
             do_install = true;
             do_uninstall = false;
+        } else if (arg == "--enable-aoa-filter") {
+            enable_aoa_filter = true;
+            do_install = false;
+            do_uninstall = false;
+        } else if (arg == "--clean-usb-filters") {
+            clean_filters_only = true;
+            do_install = false;
+            do_uninstall = false;
         } else if (arg == "--status") {
             status_only = true;
         } else if (arg == "--help" || arg == "-h") {
             std::cout
-                << "TJCap for Android — Virtual Capture Card, ADB & USB AOA Driver Setup\n"
+                << "TJCap for Android — Virtual Capture Card, ADB & Safe USB Filter Tool\n"
                 << "Usage:\n"
-                << "  android_vcam_driver_setup.exe --install     Register DirectShow DLL, ADB & AOA UpperFilter\n"
-                << "  android_vcam_driver_setup.exe --uninstall   Remove AOA UpperFilter, stop ADB & unregister DLL\n"
-                << "  android_vcam_driver_setup.exe --status      Inspect Android USB speed & ADB/AOA status\n";
+                << "  android_vcam_driver_setup.exe --install             Register DirectShow DLL, refresh ADB & clean legacy USB filters\n"
+                << "  android_vcam_driver_setup.exe --uninstall           Clean USB filters, stop ADB & unregister DirectShow DLL\n"
+                << "  android_vcam_driver_setup.exe --clean-usb-filters   Remove any legacy libusb0 UpperFilters across all USB nodes\n"
+                << "  android_vcam_driver_setup.exe --enable-aoa-filter   Opt-in: attach libusb0 UpperFilter ONLY to verified phone node\n"
+                << "  android_vcam_driver_setup.exe --status              Inspect Android USB speed & ADB/AOA status\n";
             return 0;
         }
     }
@@ -360,14 +529,16 @@ int main(int argc, char** argv) {
     if (status_only) {
         bool any_usb = false;
         bool adb_iface = false;
+        uint32_t usb_prob = 0;
         std::string desc;
-        auto sp = android_vcam::ProbeConnectedAndroidLinkSpeed(nullptr, &any_usb, &adb_iface, &desc);
+        auto sp = android_vcam::ProbeConnectedAndroidLinkSpeed(nullptr, &any_usb, &adb_iface, &desc, &usb_prob);
         if (!any_usb) {
             std::cout << "[Status] No Android USB device currently plugged in.\n";
         } else {
             std::cout << "[Status] Android USB Device: " << (desc.empty() ? "Detected" : desc)
                       << " | Speed: " << android_vcam::UsbLinkSpeedName(sp)
-                      << " | ADB Interface: " << (adb_iface ? "YES" : "NO (AOA Companion Mode available)") << "\n";
+                      << " | ADB Interface: " << (adb_iface ? "YES" : "NO")
+                      << (usb_prob != 0 ? (" | CM_PROB=" + std::to_string(usb_prob)) : "") << "\n";
         }
         return 0;
     }
@@ -381,22 +552,53 @@ int main(int argc, char** argv) {
     std::filesystem::path drivers_dir = base_dir / L"drivers";
     std::filesystem::path adb_exe = android_vcam::ResolveBundledAdbPath(base_dir);
 
+    if (clean_filters_only) {
+        auto clean = SweepAndRemoveLegacyLibUsb0Filters();
+        std::cout << "[USB Cleanup] Removed legacy libusb0 UpperFilters from " << clean.removed_upper_filters
+                  << " USB node(s)"
+                  << (clean.removed_tjcap_service ? " and deleted unused libusb0 service.\n" : ".\n");
+        return (clean.removed_upper_filters > 0) ? 2 : 0;
+    }
+
+    if (enable_aoa_filter) {
+        std::cout << "=== Enabling Opt-In USB AOA Filter (Strict Phone Verification) ===\n";
+        UnblockRuntimeFiles(base_dir);
+        if (!InstallLibUsb0KernelService(drivers_dir)) {
+            std::cerr << "[AOA Driver] Failed to register libusb0 kernel service (drivers/libusb0.sys missing or blocked).\n";
+            return 1;
+        }
+        int attached = AttachStrictOptInAoaUpperFilters();
+        if (attached <= 0) {
+            std::cerr << "[AOA Driver] No verified Android smartphone USB node is currently plugged in.\n";
+            return 3;
+        }
+        std::cout << "[AOA Driver] Opt-in AOA filter ready on " << attached << " verified phone node(s).\n";
+        return 0;
+    }
+
     if (do_install) {
-        std::cout << "=== Installing TJCap for Android (ADB + USB AOA Dual-Mode) ===\n";
+        std::cout << "=== Installing / Repairing TJCap for Android (Zero-Kernel-Filter Safe Mode) ===\n";
         UnblockRuntimeFiles(base_dir);
         bool dshow_ok = ManageDirectShowDll(dshow_dll, true);
-        if (InstallLibUsb0KernelService(drivers_dir)) {
-            ConfigureAndroidAoaUpperFilters(true);
+        auto clean = SweepAndRemoveLegacyLibUsb0Filters();
+        if (clean.removed_upper_filters > 0) {
+            std::cout << "[USB Repair] Removed legacy libusb0 UpperFilters from " << clean.removed_upper_filters
+                      << " USB device node(s). Please reboot Windows once to fully unload legacy filter drivers.\n";
         }
         RunQuietAdbAction(adb_exe, L"kill-server");
         RunQuietAdbAction(adb_exe, L"start-server");
-        std::cout << "[Setup] DirectShow, ADB & USB AOA filter services ready.\n";
-        return dshow_ok ? 0 : 1;
+        std::cout << "[Setup] DirectShow virtual capture card & bundled WinUSB ADB daemon ready.\n";
+        if (!dshow_ok) return 1;
+        // Return code 2 signals to GUI / scripts that legacy USB filters were cleaned and a reboot is recommended!
+        return (clean.removed_upper_filters > 0) ? 2 : 0;
     }
 
     if (do_uninstall) {
         std::cout << "=== Uninstalling TJCap for Android ===\n";
-        ConfigureAndroidAoaUpperFilters(false);
+        auto clean = SweepAndRemoveLegacyLibUsb0Filters();
+        if (clean.removed_upper_filters > 0) {
+            std::cout << "[USB Cleanup] Cleaned " << clean.removed_upper_filters << " USB UpperFilter node(s).\n";
+        }
         RunQuietAdbAction(adb_exe, L"kill-server");
         ManageDirectShowDll(dshow_dll, false);
         return 0;

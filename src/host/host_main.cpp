@@ -375,7 +375,17 @@ int main(int argc, char** argv) {
 
         bool any_usb = false;
         bool adb_iface = false;
-        UsbLinkSpeed pre_speed = ProbeConnectedAndroidLinkSpeed(nullptr, &any_usb, &adb_iface, nullptr);
+        uint32_t usb_prob = 0;
+        UsbLinkSpeed pre_speed = ProbeConnectedAndroidLinkSpeed(nullptr, &any_usb, &adb_iface, nullptr, &usb_prob);
+        if (usb_prob != 0 && last_open_diag != DiagCode::E205_UsbPortOrFilterFault) {
+            last_open_diag = DiagCode::E205_UsbPortOrFilterFault;
+            std::cout << FormatHostDiagLine(
+                             DiagCode::E205_UsbPortOrFilterFault,
+                             DiagSeverity::Error,
+                             "Windows 裝置管理員回報 USB 節點啟動異常 (CM_PROB=" + std::to_string(usb_prob) +
+                                 ")，請點「🔧 安裝／修復驅動」清除舊版過濾層後重開機，或更換 USB-C 線材改插主機板後方原生孔。")
+                      << "\n";
+        }
 
         uint32_t locked_max_dim =
             (opts.explicit_max_dim > 0)

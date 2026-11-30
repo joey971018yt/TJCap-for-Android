@@ -1,5 +1,15 @@
 # TJCap for Android — 版本更新日誌 (Changelog)
 
+## `v1.0.2` (2026-11-29) — USB 穩定性重大修復與舊版過濾層自動清理
+* **🛡️ 移除預設自動注入 `libusb0.sys` 核心過濾驅動（零核心驅動風險）**：
+  * 安裝程式與 GUI「🔧 安裝／修復驅動」不再自動註冊或寫入 `UpperFilters = libusb0`，且清理時絕不呼叫 `DIF_PROPERTYCHANGE` 強制熱重啟 USB 節點，徹底杜絕誤傷主機板內建 MediaTek / Qualcomm 藍牙與 Wi-Fi、螢幕內建 USB Hub、無線滑鼠接收器，以及手機熱插拔時造成的 xHCI USB 控制器死機問題。
+* **🧹 自動掃描並清除舊版殘留過濾層**：
+  * 執行安裝或點擊「🔧 安裝／修復驅動」時，會自動掃描系統內所有 USB 裝置登錄檔（包含當前未插入／隱藏裝置），拔除舊版殘留的 `libusb0` `UpperFilters`，並在清理後提示重新啟動電腦一次以徹底卸載舊驅動。
+  * 若進階使用者需啟用免開 USB 偵錯之 AOA 核心過濾層，改為明確手動執行 `android_vcam_driver_setup.exe --enable-aoa-filter`（且新增嚴格手機複合裝置驗證，排除所有晶片組網卡、藍牙、Hub、HID 與外接硬碟）。
+* **⚡ 熱插拔防抖與唯讀 Hub 速率查詢保護**：
+  * `WM_DEVICECHANGE` 硬體熱插拔事件新增 `700ms` 去抖動保護，且 `QueryUsbPortSpeedFromHub` 改為 `0`（唯讀查詢權限）開啟 USB Hub；執行驅動修復前強制停止背景擷取程序並暫停輪詢。
+  * 新增 **`TJCAP-E205`** 診斷碼，自動偵測 Windows 裝置管理員 `CM_PROB_*` 異常與主機板 USB 埠過電流保護（OCP）／線材異常排除指引。
+
 ## `v1.0.1` (2026-11-28) — 音訊修正更新
 * **🎧 電腦端監聽：新增「跟隨 Windows 預設播放裝置」**：
   * 音訊輸出選單新增「🎧 電腦監聽：跟隨 Windows 預設播放裝置（插拔耳機自動切換）」，未安裝 VB-Audio Virtual Cable 時自動預設此選項。

@@ -113,12 +113,22 @@ struct AndroidUsbProbeSummary {
     std::vector<AdbDeviceEntry> adb_devices;
 };
 
+// Pure C++20 classifier used to ensure optional AOA filter attachment NEVER touches non-phone USB nodes
+// (such as MediaTek/Qualcomm onboard Wi-Fi/Bluetooth, USB Hubs, HID mice/keyboards, mass storage SSDs, or webcams)
+bool IsStrictAoaCandidateUsbNode(
+    const std::vector<std::wstring>& hardware_ids,
+    const std::vector<std::wstring>& compatible_ids,
+    std::wstring_view service_name = L"",
+    std::wstring_view class_name = L"");
+
 // Non-intrusively probes Windows SetupAPI + USB Hub IOCTLs for connected Android USB hardware & link speed
+// If out_usb_problem_code != nullptr, reports non-zero Windows CM_PROB_* fault code if a matching USB node has failed
 UsbLinkSpeed ProbeConnectedAndroidLinkSpeed(
     uint16_t* out_bcd_usb = nullptr,
     bool* out_any_android_usb = nullptr,
     bool* out_adb_iface_found = nullptr,
-    std::string* out_hw_desc = nullptr);
+    std::string* out_hw_desc = nullptr,
+    uint32_t* out_usb_problem_code = nullptr);
 
 // Runs a fast hidden `adb devices -l` query using bundled runtime/adb.exe (only starts daemon if requested or USB present)
 bool QueryConnectedAdbDevices(
