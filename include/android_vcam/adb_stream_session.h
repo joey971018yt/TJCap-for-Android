@@ -11,6 +11,12 @@
 
 namespace android_vcam {
 
+enum class AdbAudioCaptureMode {
+    MutePhoneSmartPlayback,  // Default: Android 13+ uses `audio_source=playback audio_dup=false` (phone muted, volume-independent); Android 11-12 uses `output`
+    MutePhoneDirectOutput,   // Fallback: Force `audio_source=output` (`REMOTE_SUBMIX`) for apps that opt out of playback capture
+    PhoneAndPcDual,          // Android 13+: `audio_source=playback audio_dup=true` (both phone speaker and PC/OBS play sound)
+};
+
 struct AdbSessionConfig {
     std::filesystem::path adb_exe_path;
     std::filesystem::path server_jar_path;
@@ -21,7 +27,7 @@ struct AdbSessionConfig {
     uint32_t video_bit_rate = 20000000U;
     bool lock_initial_orientation = true;  // true => capture_orientation=@ (locked canvas, zero OBS flicker)
     bool enable_audio = true;
-    bool duplicate_audio_on_phone = false;  // false => PC/OBS only (phone auto-muted via output); true => Android 13+ phone + PC dual audio
+    AdbAudioCaptureMode audio_mode = AdbAudioCaptureMode::MutePhoneSmartPlayback;
 };
 
 struct ConnectedAndroidInfo {

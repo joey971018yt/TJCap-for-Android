@@ -10,6 +10,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
+#include <cwctype>
 #include <mmdeviceapi.h>
 #include <propsys.h>
 
@@ -41,6 +43,29 @@ std::string WideToUtf8(const wchar_t* wstr) {
     std::string out(static_cast<size_t>(len - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), len, nullptr, nullptr);
     return out;
+}
+
+std::wstring Utf8OrAnsiToWideLower(const std::string& s) {
+    if (s.empty()) {
+        return {};
+    }
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), -1, nullptr, 0);
+    UINT cp = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    if (wlen <= 0) {
+        cp = CP_ACP;
+        flags = 0;
+        wlen = MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, nullptr, 0);
+    }
+    if (wlen <= 1) {
+        return {};
+    }
+    std::wstring wout(static_cast<size_t>(wlen - 1), L'\0');
+    MultiByteToWideChar(cp, flags, s.c_str(), -1, wout.data(), wlen);
+    for (wchar_t& c : wout) {
+        c = static_cast<wchar_t>(std::towlower(c));
+    }
+    return wout;
 }
 
 std::string ToLowerAscii(std::string s) {
@@ -134,9 +159,22 @@ bool WasapiAudioRouter::StartAutoRoute(const std::string& shm_name, const std::s
     }
 
     const AudioEndpointInfo* chosen = nullptr;
-    if (!needle.empty()) {
+    if (needle.rfind("id:", 0) == 0 && target_name_substring.size() > 3) {
+        std::wstring target_id = Utf8OrAnsiToWideLower(target_name_substring.substr(3));
         for (const auto& ep : endpoints) {
-            if (ToLowerAscii(ep.friendly_name_utf8).find(needle) != std::string::npos) {
+            std::wstring ep_id_low = ep.id;
+            for (wchar_t& c : ep_id_low) c = static_cast<wchar_t>(std::towlower(c));
+            if (ep_id_low == target_id) {
+                chosen = &ep;
+                break;
+            }
+        }
+    } else if (!needle.empty()) {
+        std::wstring wneedle = Utf8OrAnsiToWideLower(target_name_substring);
+        for (const auto& ep : endpoints) {
+            std::wstring wfriendly = Utf8OrAnsiToWideLower(ep.friendly_name_utf8);
+            if ((!wneedle.empty() && wfriendly.find(wneedle) != std::wstring::npos) ||
+                ToLowerAscii(ep.friendly_name_utf8).find(needle) != std::string::npos) {
                 chosen = &ep;
                 break;
             }
@@ -286,34 +324,76 @@ void WasapiAudioRouter::WorkerLoop(std::string shm_name, std::wstring device_id)
         wfx.nBlockAlign = 4;
         wfx.nAvgBytesPerSec = 48000 * 4;
 
+        bool use_event_callback = true;
         DWORD stream_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
                              AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                              AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         // 20ms buffer (200,000 100ns units)
         UINT32 buffer_frames = 0;
-        if (FAILED(audio_client->Initialize(
-                AUDCLNT_SHAREMODE_SHARED, stream_flags, 200000, 0, &wfx, nullptr)) ||
-            FAILED(audio_client->SetEventHandle(event_handle)) ||
+        HRESULT init_hr = audio_client->Initialize(
+            AUDCLNT_SHAREMODE_SHARED, stream_flags, 200000, 0, &wfx, nullptr);
+        if (FAILED(init_hr) || FAILED(audio_client->SetEventHandle(event_handle))) {
+            // Some 7.1 surround / USB APO headset drivers reject EVENTCALLBACK + AUTOCONVERTPCM;
+            // re-activate IAudioClient and fall back to low-latency 8ms polling mode.
+            use_event_callback = false;
+            audio_client->Release();
+            audio_client = nullptr;
+            if (FAILED(device->Activate(
+                    __uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&audio_client))) ||
+                !audio_client) {
+                release_device();
+                sleep_interruptible(500);
+                continue;
+            }
+            DWORD poll_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            init_hr = audio_client->Initialize(
+                AUDCLNT_SHAREMODE_SHARED, poll_flags, 240000, 0, &wfx, nullptr);
+        }
+
+        if (FAILED(init_hr) ||
             FAILED(audio_client->GetService(
                 __uuidof(IAudioRenderClient), reinterpret_cast<void**>(&render_client))) ||
             !render_client ||
             FAILED(audio_client->GetBufferSize(&buffer_frames)) ||
             FAILED(audio_client->Start())) {
+            static bool logged_init_err = false;
+            if (!logged_init_err) {
+                logged_init_err = true;
+                std::cerr << "[Audio] WASAPI Initialize failed for \"" << active_endpoint_name_
+                          << "\" (hr=0x" << std::hex << static_cast<unsigned long>(init_hr) << std::dec << ").\n";
+            }
             release_device();
             sleep_interruptible(500);
             continue;
+        }
+
+        // Ensure per-application Windows Volume Mixer session is unmuted and at 100% gain
+        ISimpleAudioVolume* simple_vol = nullptr;
+        if (SUCCEEDED(audio_client->GetService(
+                __uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&simple_vol))) &&
+            simple_vol) {
+            simple_vol->SetMute(FALSE, nullptr);
+            simple_vol->SetMasterVolume(1.0f, nullptr);
+            simple_vol->Release();
         }
 
         std::cout << "[Audio] 電腦端監聽輸出 -> \"" << active_endpoint_name_ << "\"\n";
 
         ULONGLONG last_default_check = GetTickCount64();
         while (!stop_requested_.load(std::memory_order_relaxed)) {
-            DWORD wait_rc = WaitForSingleObject(event_handle, 50);
-            if (stop_requested_.load(std::memory_order_relaxed)) {
-                break;
-            }
-            if (wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_TIMEOUT) {
-                break;
+            if (use_event_callback) {
+                DWORD wait_rc = WaitForSingleObject(event_handle, 50);
+                if (stop_requested_.load(std::memory_order_relaxed)) {
+                    break;
+                }
+                if (wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_TIMEOUT) {
+                    break;
+                }
+            } else {
+                Sleep(8);
+                if (stop_requested_.load(std::memory_order_relaxed)) {
+                    break;
+                }
             }
 
             if (follow_default) {

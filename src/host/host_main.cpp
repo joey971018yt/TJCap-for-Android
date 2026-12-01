@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 #endif
 
 namespace {
@@ -46,6 +47,19 @@ std::filesystem::path HostExeDir() {
     wchar_t buf[MAX_PATH * 2] = {0};
     GetModuleFileNameW(nullptr, buf, MAX_PATH * 2 - 1);
     return std::filesystem::path(buf).parent_path();
+}
+
+std::string WideArgToUtf8(const wchar_t* wstr) {
+    if (!wstr || !*wstr) {
+        return {};
+    }
+    int len = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) {
+        return {};
+    }
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), len, nullptr, nullptr);
+    return out;
 }
 #else
 void SignalHandler(int) {
@@ -75,7 +89,7 @@ struct HostOptions {
     bool lock_orientation = true;
     bool prefer_hw_decode = true;
     bool enable_device_audio = true;
-    bool phone_audio_dup = false;
+    AdbAudioCaptureMode adb_audio_mode = AdbAudioCaptureMode::MutePhoneSmartPlayback;
     bool enable_audio_route = true;
     bool list_audio_only = false;
     ConnectionMode conn_mode = ConnectionMode::AdbZeroApk;
@@ -104,10 +118,12 @@ void PrintUsage() {
         << "  --bitrate-mbps <mbps>  Explicit H.264 target bitrate in Mbps\n"
         << "  --mock                 Run self-test pipeline (color bars + 48kHz stereo tone)\n"
         << "  --serial <id>          Connect to a specific Android device serial substring\n"
-        << "  --mute-phone-audio     Output audio on PC/OBS only and auto-mute phone speaker (default)\n"
+        << "  --mute-phone-audio     PC/OBS audio only, auto-mute phone speaker (Android 13+ playback loopback, default)\n"
+        << "  --mute-phone-audio-output\n"
+        << "                         PC/OBS audio only via direct REMOTE_SUBMIX output (compatibility fallback)\n"
         << "  --phone-audio-dup      Keep audio playing on both phone speaker and PC/OBS (Android 13+)\n"
         << "  --no-device-audio      Disable Android audio capture completely (video-only stream)\n"
-        << "  --audio-out <name>     Route 48kHz audio via WASAPI to endpoint matching <name>\n"
+        << "  --audio-out <name|id>  Route 48kHz audio via WASAPI to endpoint matching <name> or id:<guid>\n"
         << "  --no-audio-route       Disable automatic WASAPI virtual cable audio routing\n"
         << "  --list-audio           List active Windows audio playback endpoints and exit\n"
         << "  --sw-decode            Force CPU H.264 decoding instead of D3D11VA hardware acceleration\n"
@@ -115,16 +131,16 @@ void PrintUsage() {
         << "  --help                 Show this help message\n";
 }
 
-bool ParseArgs(int argc, char** argv, HostOptions& opts) {
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
+bool ParseArgs(const std::vector<std::string>& args, HostOptions& opts) {
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& arg = args[i];
         if (arg == "--help" || arg == "-h") {
             PrintUsage();
             return false;
         } else if (arg == "--mock") {
             opts.mock_mode = true;
-        } else if (arg == "--conn" && i + 1 < argc) {
-            std::string c = argv[++i];
+        } else if (arg == "--conn" && i + 1 < args.size()) {
+            const std::string& c = args[++i];
             if (c == "aoa" || c == "companion") {
                 opts.conn_mode = ConnectionMode::UsbAoaCompanion;
             } else if (c == "auto") {
@@ -132,8 +148,8 @@ bool ParseArgs(int argc, char** argv, HostOptions& opts) {
             } else {
                 opts.conn_mode = ConnectionMode::AdbZeroApk;
             }
-        } else if (arg == "--res" && i + 1 < argc) {
-            std::string r = argv[++i];
+        } else if (arg == "--res" && i + 1 < args.size()) {
+            const std::string& r = args[++i];
             if (r == "native1080") {
                 opts.res_mode = ResolutionMode::NativeAdaptive;
                 if (opts.explicit_max_dim == 0) opts.explicit_max_dim = 1920U;
@@ -146,38 +162,41 @@ bool ParseArgs(int argc, char** argv, HostOptions& opts) {
             } else {
                 opts.res_mode = ResolutionMode::NativeAdaptive;
             }
-        } else if (arg == "--max-dim" && i + 1 < argc) {
-            int v = std::atoi(argv[++i]);
+        } else if (arg == "--max-dim" && i + 1 < args.size()) {
+            int v = std::atoi(args[++i].c_str());
             if (v >= 320 && v <= 3840) opts.explicit_max_dim = static_cast<uint32_t>(v);
-        } else if (arg == "--fps" && i + 1 < argc) {
-            int f = std::atoi(argv[++i]);
+        } else if (arg == "--fps" && i + 1 < args.size()) {
+            int f = std::atoi(args[++i].c_str());
             if (f >= 30 && f <= 144) opts.max_fps = static_cast<uint32_t>(f);
-        } else if (arg == "--orient" && i + 1 < argc) {
-            std::string o = argv[++i];
+        } else if (arg == "--orient" && i + 1 < args.size()) {
+            const std::string& o = args[++i];
             opts.lock_orientation = (o != "auto" && o != "unlocked");
-        } else if (arg == "--bitrate-mbps" && i + 1 < argc) {
-            int b = std::atoi(argv[++i]);
+        } else if (arg == "--bitrate-mbps" && i + 1 < args.size()) {
+            int b = std::atoi(args[++i].c_str());
             if (b >= 2 && b <= 80) opts.explicit_bitrate_mbps = static_cast<uint32_t>(b);
-        } else if ((arg == "--serial" || arg == "--udid") && i + 1 < argc) {
-            opts.preferred_serial = argv[++i];
+        } else if ((arg == "--serial" || arg == "--udid") && i + 1 < args.size()) {
+            opts.preferred_serial = args[++i];
         } else if (arg == "--mute-phone-audio") {
             opts.enable_device_audio = true;
-            opts.phone_audio_dup = false;
+            opts.adb_audio_mode = AdbAudioCaptureMode::MutePhoneSmartPlayback;
+        } else if (arg == "--mute-phone-audio-output") {
+            opts.enable_device_audio = true;
+            opts.adb_audio_mode = AdbAudioCaptureMode::MutePhoneDirectOutput;
         } else if (arg == "--phone-audio-dup") {
             opts.enable_device_audio = true;
-            opts.phone_audio_dup = true;
+            opts.adb_audio_mode = AdbAudioCaptureMode::PhoneAndPcDual;
         } else if (arg == "--no-device-audio") {
             opts.enable_device_audio = false;
-        } else if (arg == "--audio-out" && i + 1 < argc) {
-            opts.audio_out_match = argv[++i];
+        } else if (arg == "--audio-out" && i + 1 < args.size()) {
+            opts.audio_out_match = args[++i];
         } else if (arg == "--no-audio-route") {
             opts.enable_audio_route = false;
         } else if (arg == "--list-audio") {
             opts.list_audio_only = true;
         } else if (arg == "--sw-decode") {
             opts.prefer_hw_decode = false;
-        } else if (arg == "--stop-event" && i + 1 < argc) {
-            opts.stop_event_name = argv[++i];
+        } else if (arg == "--stop-event" && i + 1 < args.size()) {
+            opts.stop_event_name = args[++i];
         }
     }
     return true;
@@ -277,8 +296,27 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, SignalHandler);
 #endif
 
+    std::vector<std::string> utf8_args;
+#ifdef _WIN32
+    int wargc = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (wargv && wargc > 0) {
+        utf8_args.reserve(static_cast<size_t>(wargc));
+        for (int i = 0; i < wargc; ++i) {
+            utf8_args.push_back(WideArgToUtf8(wargv[i]));
+        }
+        LocalFree(wargv);
+    } else
+#endif
+    {
+        utf8_args.reserve(static_cast<size_t>(argc));
+        for (int i = 0; i < argc; ++i) {
+            utf8_args.emplace_back(argv[i] ? argv[i] : "");
+        }
+    }
+
     HostOptions opts;
-    if (!ParseArgs(argc, argv, opts)) {
+    if (!ParseArgs(utf8_args, opts)) {
 #ifdef _WIN32
         timeEndPeriod(1);
 #endif
@@ -440,7 +478,7 @@ int main(int argc, char** argv) {
             acfg.video_bit_rate = target_bps;
             acfg.lock_initial_orientation = opts.lock_orientation;
             acfg.enable_audio = opts.enable_device_audio;
-            acfg.duplicate_audio_on_phone = opts.phone_audio_dup;
+            acfg.audio_mode = opts.adb_audio_mode;
             connected = adb_session.ConnectAndStart(acfg, dev_info, &conn_err);
         } else {
             UsbAoaSessionConfig ucfg;
@@ -486,10 +524,12 @@ int main(int argc, char** argv) {
         if (opts.enable_device_audio) {
             if (use_aoa_this_attempt) {
                 audio_mode_desc = "AOA Playback Capture";
-            } else if (opts.phone_audio_dup && dev_info.android_sdk >= 33) {
-                audio_mode_desc = "Phone + PC Dual Output";
+            } else if (opts.adb_audio_mode == AdbAudioCaptureMode::PhoneAndPcDual && dev_info.android_sdk >= 33) {
+                audio_mode_desc = "Phone + PC Dual Output (Playback Dup)";
+            } else if (opts.adb_audio_mode == AdbAudioCaptureMode::MutePhoneDirectOutput || dev_info.android_sdk < 33) {
+                audio_mode_desc = "PC/OBS Only (Direct Output)";
             } else {
-                audio_mode_desc = "PC/OBS Only (Phone Auto-Muted)";
+                audio_mode_desc = "PC/OBS Only (Smart Playback Loopback, Phone Muted)";
             }
         }
 

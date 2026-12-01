@@ -402,11 +402,11 @@ void TestStrictUsbFilterSafetyAndE205Diag() {
                DiagCode::E201_AndroidUsbDriverIssue);
     TEST_CHECK(ParseDiagCodeToken("TJCAP-E205") == DiagCode::E205_UsbPortOrFilterFault);
 
-    // 8. Default phone audio policy: PC/OBS-only output (phone speaker auto-muted unless explicitly duplicated)
+    // 8. Default phone audio policy: PC/OBS-only Smart Playback Loopback (phone speaker auto-muted, volume-independent)
     AdbSessionConfig default_adb_cfg{};
     TEST_CHECK(default_adb_cfg.enable_audio == true);
-    TEST_CHECK(default_adb_cfg.duplicate_audio_on_phone == false);
-    TEST_CHECK(std::string(ANDROID_VCAM_VER_DISPLAY_STR) == "1.0.3");
+    TEST_CHECK(default_adb_cfg.audio_mode == AdbAudioCaptureMode::MutePhoneSmartPlayback);
+    TEST_CHECK(std::string(ANDROID_VCAM_VER_DISPLAY_STR) == "1.0.4");
 }
 
 }  // namespace

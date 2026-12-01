@@ -367,6 +367,25 @@ bool AdbStreamSession::ConnectAndStart(
 
     // 5. Spawn asynchronous `app_process` server on Android over ADB shell
     const bool request_audio = cfg.enable_audio;
+    std::wstring audio_extra_args;
+    if (request_audio) {
+        if (impl_->android_sdk >= 33) {
+            if (cfg.audio_mode == AdbAudioCaptureMode::PhoneAndPcDual) {
+                // Keep sound playing on both phone speaker and PC/OBS simultaneously (ROUTE_FLAG_LOOP_BACK_RENDER)
+                audio_extra_args = L" audio_source=playback audio_dup=true";
+            } else if (cfg.audio_mode == AdbAudioCaptureMode::MutePhoneDirectOutput) {
+                // Compatibility fallback: capture full system mix via REMOTE_SUBMIX
+                audio_extra_args = L" audio_source=output";
+            } else {
+                // Default on Android 13+ (e.g. Samsung S24 Ultra): AudioPlaybackCapture with ROUTE_FLAG_LOOP_BACK
+                // diverts audio away from phone speaker AND captures pre-volume digital PCM (immune to muted phone volume!)
+                audio_extra_args = L" audio_source=playback audio_dup=false";
+            }
+        } else {
+            audio_extra_args = L" audio_source=output";
+        }
+    }
+
     std::wstring shell_args =
         L"-s \"" + wserial +
         L"\" shell CLASSPATH=/data/local/tmp/tjcap-server.jar app_process / com.genymobile.scrcpy.Server " +
@@ -375,14 +394,7 @@ bool AdbStreamSession::ConnectAndStart(
         L" log_level=info tunnel_forward=true video=true audio=" + (request_audio ? L"true" : L"false") +
         L" control=false stay_awake=false power_off_on_close=false cleanup=true"
         L" video_codec=h264 audio_codec=raw" +
-        // Default (duplicate_audio_on_phone == false): scrcpy default `output` (REMOTE_SUBMIX) captures
-        // full device audio to PC/OBS and automatically mutes the phone's built-in speakers.
-        // Optional (duplicate_audio_on_phone == true on Android 13+): `audio_source=playback audio_dup=true`
-        // keeps sound playing on both the phone speaker and PC/OBS simultaneously.
-        std::wstring(
-            request_audio && cfg.duplicate_audio_on_phone && impl_->android_sdk >= 33
-                ? L" audio_source=playback audio_dup=true"
-                : L"") +
+        audio_extra_args +
         L" max_size=" + std::to_wstring(cfg.max_size) +
         L" max_fps=" + std::to_wstring(cfg.max_fps) +
         L" video_bit_rate=" + std::to_wstring(cfg.video_bit_rate) +

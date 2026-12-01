@@ -3038,12 +3038,14 @@ private:
         combo_phone_audio_ = CreateWindowExW(
             0, L"COMBOBOX", L"",
             kComboStyle,
-            margin + Scale(14, dpi) + lbl_w, row_paud_y, combo_w, Scale(200, dpi),
+            margin + Scale(14, dpi) + lbl_w, row_paud_y, combo_w, Scale(220, dpi),
             hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdComboPhoneAudio)), hinst_, nullptr);
         SendMessageW(combo_phone_audio_, WM_SETFONT, reinterpret_cast<WPARAM>(font_normal_), TRUE);
         TechTheme::AttachTechCombo(combo_phone_audio_, TechTheme::kBgCard);
         SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"🔇 僅電腦／OBS 發聲（預設：手機自動靜音，適合戴電腦耳機／開語音）"));
+                     reinterpret_cast<LPARAM>(L"🔇 僅電腦／OBS 發聲（預設推薦：智慧攔截模式，手機靜音且不受手機音量影響）"));
+        SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🔇 僅電腦／OBS 發聲（相容備援：全系統混音模式，需調高手機媒體音量）"));
         SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(L"🔊 手機與電腦同步發聲（Android 13+ 手機喇叭與電腦同時出聲）"));
         SendMessageW(combo_phone_audio_, CB_ADDSTRING, 0,
@@ -3405,15 +3407,7 @@ private:
         audio_endpoint_matches_.clear();
 
         SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"自動偵測 VB-Audio Virtual Cable（供 Discord/Zoom 虛擬麥克風收音）"));
-        audio_endpoint_matches_.push_back(L"__AUTO__");
-
-        SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"僅輸出至 OBS「TJCap for Android (Audio)」（不在電腦喇叭直接播放）"));
-        audio_endpoint_matches_.push_back(L"__NONE__");
-
-        SendMessageW(combo_audio_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(L"🎧 電腦監聽：跟隨 Windows 預設播放裝置（插拔耳機／喇叭自動切換）"));
+                     reinterpret_cast<LPARAM>(L"🎧 電腦監聽：跟隨 Windows 預設播放裝置（預設推薦：自動從電腦耳機／喇叭播放）"));
         audio_endpoint_matches_.push_back(L"__DEFAULT__");
 
         auto eps = WasapiAudioRouter::EnumerateRenderEndpoints();
@@ -3421,17 +3415,20 @@ private:
             std::wstring wname = Utf8ToWide(ep.friendly_name_utf8);
             std::wstring label = L"🎧 指定輸出至：" + wname;
             SendMessageW(combo_audio_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-            audio_endpoint_matches_.push_back(wname);
+            audio_endpoint_matches_.push_back(L"id:" + ep.id);
         }
-        bool has_vb_cable = false;
-        for (const auto& ep : eps) {
-            std::wstring low = Utf8ToWide(ep.friendly_name_utf8);
-            for (auto& c : low) c = static_cast<wchar_t>(towlower(c));
-            if (low.find(L"cable input") != std::wstring::npos || low.find(L"vb-audio") != std::wstring::npos) {
-                has_vb_cable = true;
-            }
-        }
-        SendMessageW(combo_audio_, CB_SETCURSEL, has_vb_cable ? 0 : 2, 0);
+
+        SendMessageW(combo_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🎤 輸出至 VB-Audio Virtual Cable（供 Discord/Zoom 虛擬麥克風，電腦喇叭不直出）"));
+        audio_endpoint_matches_.push_back(L"__AUTO__");
+
+        SendMessageW(combo_audio_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(L"🔇 僅送入 OBS「TJCap for Android (Audio)」（關閉電腦耳機／喇叭直接監聽）"));
+        audio_endpoint_matches_.push_back(L"__NONE__");
+
+        // Always default to Index 0 (Windows Default Playback Device) so users immediately hear sound
+        // from their headphones/speakers even if VB-Audio Virtual Cable is installed on the PC.
+        SendMessageW(combo_audio_, CB_SETCURSEL, 0, 0);
     }
 
     void AppendLogLine(const std::wstring& line) {
@@ -3537,7 +3534,7 @@ private:
             EnableWindow(combo_status_bar_, TRUE);
             EnableWindow(combo_phone_audio_, TRUE);
             bool dev_audio_enabled =
-                (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 2);
+                (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 3);
             EnableWindow(combo_audio_, dev_audio_enabled ? TRUE : FALSE);
             EnableWindow(chk_hw_decode_, TRUE);
             EnableWindow(btn_repair_, TRUE);
@@ -4015,14 +4012,17 @@ private:
                 cmd += L" --fps 60 --orient lock";
             }
             if (phone_aud_idx == 1) {
+                cmd += L" --mute-phone-audio-output";
+                audio_summary_tag = L"僅電腦／OBS 發聲（全系統混音模式）";
+            } else if (phone_aud_idx == 2) {
                 cmd += L" --phone-audio-dup";
                 audio_summary_tag = L"手機與電腦同步發聲";
-            } else if (phone_aud_idx == 2) {
+            } else if (phone_aud_idx == 3) {
                 cmd += L" --no-device-audio";
                 audio_summary_tag = L"純畫面投影（不擷取手機音訊）";
             } else {
                 cmd += L" --mute-phone-audio";
-                audio_summary_tag = L"僅電腦／OBS 發聲（手機自動靜音）";
+                audio_summary_tag = L"僅電腦／OBS 發聲（智慧攔截靜音）";
                 if (conn_idx == 1) {
                     AppendLogLine(
                         L"[音訊提示] AOA 免偵錯模式受系統限制無法自動將手機喇叭靜音；若需「僅電腦發聲、手機自動靜音」，建議使用預設「⚡ 免裝手機 App 直連 (ADB)」模式。");
@@ -4033,7 +4033,7 @@ private:
             }
         }
 
-        if (phone_aud_idx == 2) {
+        if (phone_aud_idx == 3) {
             cmd += L" --no-audio-route";
         } else {
             LRESULT aud_idx = SendMessageW(combo_audio_, CB_GETCURSEL, 0, 0);
@@ -5019,7 +5019,7 @@ private:
                     }
                     if (id == kIdComboPhoneAudio) {
                         if (!host_running_.load(std::memory_order_acquire)) {
-                            bool dev_aud_on = (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 2);
+                            bool dev_aud_on = (SendMessageW(combo_phone_audio_, CB_GETCURSEL, 0, 0) != 3);
                             EnableWindow(combo_audio_, dev_aud_on ? TRUE : FALSE);
                         }
                         return 0;

@@ -1,5 +1,14 @@
 # TJCap for Android — 版本更新日誌 (Changelog)
 
+## `v1.0.4` (2026-11-30) — 三星 S24 Ultra 僅電腦發聲與中文音訊裝置路由深度修復
+* **🔇 修復 Android 13+（三星 S24 Ultra / One UI 等）在「僅電腦發聲」模式下兩邊都無聲的問題**：
+  * 預設 **`🔇 僅電腦／OBS 發聲（智慧攔截模式）`** (`--mute-phone-audio`) 在 Android 13+ 改用系統級 `AudioPlaybackCapture` 獨佔迴路 (`audio_source=playback audio_dup=false` / `ROUTE_FLAG_LOOP_BACK`)，自動將手機內建喇叭靜音，且**完全不受手機實體音量調為 0 或三星 One UI `REMOTE_SUBMIX` 獨立靜音記憶影響**，確保電腦端與 OBS 始終獲得 100% 滿音量數位音訊。
+  * 新增 **`🔇 僅電腦／OBS 發聲（相容備援：全系統混音 output）`** (`--mute-phone-audio-output`) 選項，供少數限制播放擷取之 App 切換使用。
+* **🎧 修復繁體／簡體中文 Windows 指定輸出耳機／喇叭無聲及 VB-Cable 預設搶道問題**：
+  * 修正 `android_vcam_host.exe` 在中文 Windows 下因 ANSI (`Big5/CP950`) 與 `UTF-8` 編碼不一致，導致手動選擇「🎧 指定輸出至：喇叭／耳機 (...)」時無法匹配裝置而無聲的錯誤；全面改用 `GetCommandLineW` Unicode 解析與 CoreAudio 唯一硬體識別碼 `id:<GUID>` 精準鎖定。
+  * 「電腦端音訊監聽裝置」無條件預設為 **「🎧 跟隨 Windows 預設播放裝置」**，避免已安裝 `VB-Audio Virtual Cable` 的直播電腦預設把聲音送入虛擬線材造成耳機無聲。
+  * 強化 WASAPI 監聽引擎：啟動時自動解除應用程式混音器靜音 (`ISimpleAudioVolume`)，並新增 7.1 環繞音效耳機驅動自動輪詢相容模式。
+
 ## `v1.0.3` (2026-11-30) — 手機／電腦雙端出聲自由控制與深色簡約科技質感 UI
 * **🔇 新增「手機與電腦發聲模式」切換選單（解決 Android 13+ 如三星 S24 Ultra 無法僅讓電腦出聲的問題）**：
   * **預設 `🔇 僅電腦／OBS 發聲（手機自動靜音）`** (`--mute-phone-audio`)：ADB 直連模式下改用原生 `output` (`REMOTE_SUBMIX`) 內錄，自動將手機內建喇叭靜音並將 `48kHz` 立體聲音訊完整送往電腦耳機／喇叭與 OBS，戴電腦耳機直播或開 Discord 語音不再串音，且相容更多限制錄音權限的手遊。

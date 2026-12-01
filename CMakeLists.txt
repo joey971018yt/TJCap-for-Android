@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(android_usb_vcam VERSION 1.0.3 LANGUAGES CXX)
+project(android_usb_vcam VERSION 1.0.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -115,6 +115,7 @@ if(WIN32)
         avrt
         winmm
         advapi32
+        shell32
         user32
     )
     if(MINGW)
